@@ -15,14 +15,52 @@
     />
   </head>
   <body>
+    <svg class="ui-symbols" aria-hidden="true" width="0" height="0" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="glyph-coin" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" fill="#ffbd36" stroke="#8a4610" />
+        <circle cx="12" cy="12" r="8" stroke="#fff2a7" />
+        <path d="M12 6 17 12 12 18 7 12Z" fill="#b05b1a" stroke="#fff2a7"/>
+      </symbol>
+      <symbol id="glyph-trophy" viewBox="0 0 24 24">
+        <path d="M6 5H2Q2 13 9 13M18 5H22Q22 13 15 13M12 15V20M7 21H17"/>
+        <path d="M6 3H18Q18 16 12 16T6 3Z" fill="#ffba48"/>
+      </symbol>
+      <symbol id="glyph-pause" viewBox="0 0 24 24">
+        <path d="M7 5V19M17 5V19" stroke-width="5"/>
+      </symbol>
+      <symbol id="glyph-sound" viewBox="0 0 24 24">
+        <path d="M3 9H7L12 5V19L7 15H3Z" fill="currentColor"/>
+        <path d="M16 8Q20 12 16 16M19 5Q26 12 19 19"/>
+      </symbol>
+      <symbol id="glyph-muted" viewBox="0 0 24 24">
+        <path d="M3 9H7L12 5V19L7 15H3Z" fill="currentColor"/>
+        <path d="M16 9L22 15M22 9L16 15"/>
+      </symbol>
+      <symbol id="glyph-left" viewBox="0 0 24 24"><path d="M15 5 8 12 15 19" stroke-width="3"/></symbol>
+      <symbol id="glyph-right" viewBox="0 0 24 24"><path d="M9 5 16 12 9 19" stroke-width="3"/></symbol>
+      <symbol id="glyph-lock" viewBox="0 0 24 24">
+        <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7A4 4 0 0 1 16 7V10M12 14V17"/>
+      </symbol>
+      <symbol id="glyph-swords" viewBox="0 0 24 24">
+        <path d="M3 3 7 4 18 16 16 18 4 7ZM21 3 17 4 6 16 8 18 20 7Z" fill="currentColor"/>
+        <path d="M3 21 7 17M4 14 10 20M21 21 17 17M20 14 14 20"/>
+      </symbol>
+      <symbol id="glyph-heroes" viewBox="0 0 24 24">
+        <circle cx="10" cy="8" r="4"/><path d="M2 21Q2 14 10 14T18 21ZM17 5Q23 8 17 11M19 14Q22 15 22 20"/>
+      </symbol>
+      <symbol id="glyph-up" viewBox="0 0 24 24"><path d="M4 12 12 4 20 12M4 20 12 12 20 20" stroke-width="3"/></symbol>
+      <symbol id="glyph-home" viewBox="0 0 24 24"><path d="M2 11 12 3 22 11M5 9V21H10V14H14V21H19V9"/></symbol>
+      <symbol id="glyph-again" viewBox="0 0 24 24"><path d="M4 4V10H10M4 10A8 8 0 1 1 6 18"/></symbol>
+      <symbol id="glyph-play" viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z" fill="currentColor"/></symbol>
+    </svg>
     <div id="app">
       <canvas id="game-canvas"></canvas>
 
       <!-- Top HUD -->
       <div id="hud-top" class="hud hidden">
         <div class="hud-row">
-          <button id="btn-pause" class="icon-btn" aria-label="Pause">II</button>
-          <button id="btn-mute" class="icon-btn" aria-label="Sound">🔊</button>
+          <button id="btn-pause" class="icon-btn" aria-label="Pause"></button>
+          <button id="btn-mute" class="icon-btn" aria-label="Sound"></button>
           <div class="stage-pill">
             <div id="stage-label" class="stage-label">第 1 关</div>
             <div class="progress-track">
@@ -31,7 +69,7 @@
             </div>
           </div>
           <div class="score-box">
-            <div class="coin-chip">✦ <span id="hud-coins">0</span></div>
+            <div class="coin-chip"><span id="hud-coins">0</span></div>
             <div class="kill-chip"><span id="hud-kills">0</span></div>
           </div>
         </div>
@@ -109,11 +147,11 @@
 
         <div class="menu-topbar">
           <div class="menu-chips">
-            <div class="coin-chip">✦ <span id="meta-coins">0</span></div>
-            <div class="record-chip">🏆 <span id="meta-best">0</span></div>
+            <div class="coin-chip"><span id="meta-coins">0</span></div>
+            <div class="record-chip"><span id="meta-best">0</span></div>
           </div>
           <div class="menu-right-tools">
-            <button id="btn-menu-mute" class="menu-sound-btn" aria-label="Sound">🔊</button>
+            <button id="btn-menu-mute" class="menu-sound-btn" aria-label="Sound"></button>
             <div class="lang-switch-inline">
               <button id="btn-lang-zh" class="lang-btn active">中文</button>
               <button id="btn-lang-en" class="lang-btn">EN</button>
@@ -154,16 +192,16 @@
 
         <div class="menu-dock">
           <div class="level-picker">
-            <button id="btn-lvl-prev" class="lvl-arrow" aria-label="Previous level">◀</button>
+            <button id="btn-lvl-prev" class="lvl-arrow" aria-label="Previous level"></button>
             <div class="lvl-info">
               <div id="lvl-name" class="lvl-name">1/10 · 樱花神社</div>
               <div id="lvl-sub" class="lvl-sub">春风初起 · 速度 1.00×</div>
             </div>
-            <button id="btn-lvl-next" class="lvl-arrow" aria-label="Next level">▶</button>
+            <button id="btn-lvl-next" class="lvl-arrow" aria-label="Next level"></button>
           </div>
 
           <button id="btn-play" class="primary-btn">开始战斗</button>
-          <button id="btn-play-ad" class="ad-btn">▶ 满编开局 + 满大招 (广告)</button>
+          <button id="btn-play-ad" class="ad-btn"></button>
           <div class="menu-dock-row two-col">
             <button id="btn-heroes" class="secondary-btn">英雄养成</button>
             <button id="btn-dojo" class="secondary-btn">强化升级</button>
@@ -173,91 +211,94 @@
       </div>
 
       <!-- Hero Selection & Upgrade Menu Overlay -->
-      <div id="overlay-heroes" class="overlay hidden">
+      <div id="overlay-heroes" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="heroes-title">
         <div class="panel-card heroes-panel">
           <div class="panel-header">
             <h2 id="heroes-title">选择并强化英雄</h2>
-            <div class="coin-chip">✦ <span id="heroes-coins">0</span></div>
+            <div class="coin-chip"><span id="heroes-coins">0</span></div>
           </div>
           <div id="heroes-list" class="heroes-list"></div>
-          <button id="btn-heroes-ad" class="ad-btn">▶ 免费升1级 (看广告)</button>
+          <button id="btn-heroes-ad" class="ad-btn"></button>
           <button id="btn-heroes-close" class="primary-btn">返回</button>
         </div>
       </div>
 
       <!-- Dojo / Meta Upgrades Overlay -->
-      <div id="overlay-dojo" class="overlay hidden">
+      <div id="overlay-dojo" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="dojo-title">
         <div class="panel-card">
           <div class="panel-header">
-            <h2 id="dojo-title">Святилище</h2>
-            <div class="coin-chip">✦ <span id="dojo-coins">0</span></div>
+            <h2 id="dojo-title">Upgrades</h2>
+            <div class="coin-chip"><span id="dojo-coins">0</span></div>
           </div>
           <div id="dojo-list" class="dojo-list"></div>
-          <button id="btn-dojo-ad" class="ad-btn">▶ +300 МОНЕТ (РЕКЛАМА)</button>
-          <button id="btn-dojo-close" class="primary-btn">НАЗАД</button>
+          <button id="btn-dojo-ad" class="ad-btn"></button>
+          <button id="btn-dojo-close" class="primary-btn">Back</button>
         </div>
       </div>
 
       <!-- Roguelite Card Pick Overlay -->
       <div id="overlay-cards" class="overlay hidden">
-        <div class="cards-wrap">
-          <div class="cards-header">
-            <h2 id="cards-title">Выберите печать</h2>
-            <p id="cards-sub">Усиление на этот забег</p>
-          </div>
+        <section class="cards-wrap" role="dialog" aria-modal="true" aria-labelledby="cards-title" aria-describedby="cards-sub">
+          <header class="cards-header">
+            <h2 id="cards-title">Choose a Seal</h2>
+            <p id="cards-sub">Pick one for this run</p>
+          </header>
           <div id="cards-grid" class="cards-grid"></div>
           <div class="cards-ad-row">
-            <button id="btn-cards-all" class="ad-btn">▶ ВЗЯТЬ ВСЕ 3! (РЕКЛАМА)</button>
-            <button id="btn-cards-reroll" class="secondary-btn">▶ ОБНОВИТЬ (РЕКЛАМА)</button>
+            <button id="btn-cards-all" class="ad-btn"></button>
+            <button id="btn-cards-reroll" class="secondary-btn"></button>
           </div>
-        </div>
+        </section>
       </div>
 
       <!-- Pause Overlay -->
-      <div id="overlay-pause" class="overlay hidden">
+      <div id="overlay-pause" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
         <div class="panel-card small">
-          <h2 id="pause-title">Пауза</h2>
-          <button id="btn-resume" class="primary-btn">ПРОДОЛЖИТЬ</button>
-          <button id="btn-restart" class="secondary-btn">ЗАНОВО</button>
-          <button id="btn-quit" class="ghost-btn">В МЕНЮ</button>
+          <h2 id="pause-title">Paused</h2>
+          <button id="btn-resume" class="primary-btn">Resume</button>
+          <button id="btn-restart" class="secondary-btn">Restart</button>
+          <button id="btn-quit" class="secondary-btn">Main Menu</button>
         </div>
       </div>
 
       <!-- Victory / Defeat Overlay -->
-      <div id="overlay-end" class="overlay hidden">
+      <div id="overlay-end" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="end-title">
         <div class="panel-card">
-          <div id="end-kicker" class="kicker">ПОБЕДА</div>
-          <h2 id="end-title">Проклятие очищено</h2>
+          <div id="end-kicker" class="kicker">Victory</div>
+          <h2 id="end-title">Stage Cleared</h2>
           <div class="end-stats">
             <div class="meta-stat">
-              <span class="meta-k" id="end-kills-k">Убито</span>
+              <span class="meta-k" id="end-kills-k">Kills</span>
               <span class="meta-v" id="end-kills">0</span>
             </div>
             <div class="meta-stat">
-              <span class="meta-k" id="end-coins-k">Награда</span>
-              <span class="meta-v">✦ <span id="end-coins">0</span></span>
+              <span class="meta-k" id="end-coins-k">Reward</span>
+              <span class="meta-v reward-value"><span id="end-coins">0</span></span>
             </div>
             <div class="meta-stat">
-              <span class="meta-k" id="end-squad-k">Отряд</span>
+              <span class="meta-k" id="end-squad-k">Squad</span>
               <span class="meta-v" id="end-squad">0</span>
             </div>
           </div>
-          <button id="btn-end-ad" class="ad-btn hidden">▶ ВОСКРЕСНУТЬ (РЕКЛАМА)</button>
-          <button id="btn-end-next" class="primary-btn">ДАЛЬШЕ</button>
-          <button id="btn-end-dojo" class="secondary-btn">СВЯТИЛИЩЕ</button>
+          <button id="btn-end-ad" class="ad-btn hidden"></button>
+          <button id="btn-end-next" class="primary-btn">Next</button>
+          <div class="end-actions">
+            <button id="btn-end-dojo" class="secondary-btn">Upgrades</button>
+            <button id="btn-end-menu" class="secondary-btn">Menu</button>
+          </div>
         </div>
       </div>
 
       <!-- Simulated Rewarded Video Ad Overlay (WeChat wx.createRewardedVideoAd fallback) -->
-      <div id="overlay-ad" class="overlay hidden">
+      <div id="overlay-ad" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ad-title">
         <div class="panel-card small ad-modal">
-          <div class="kicker">WECHAT REWARDED VIDEO</div>
+
           <h2 id="ad-title">РЕКЛАМА ЗА НАГРАДУ</h2>
-          <p id="ad-desc" class="ad-desc">Бонус</p>
+          <p id="ad-desc" class="ad-desc">Reward</p>
           <div class="ad-bar-track">
             <div id="ad-bar-fill" class="ad-bar-fill"></div>
           </div>
-          <div id="ad-timer" class="ad-timer">2с...</div>
+          <div id="ad-timer" class="ad-timer">2s...</div>
         </div>
       </div>
     </div>

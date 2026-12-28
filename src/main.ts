@@ -24,6 +24,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
   const root = document.documentElement.style;
   const resolve = (p: string) => `url("${new URL(p, window.location.href).href}")`;
   root.setProperty('--bg-splash', resolve('./art/splash_bg.jpg'));
+  root.setProperty('--seal-icons', resolve('./art/seals.webp'));
   root.setProperty('--bg-menu', resolve('./art/menu_bg.jpg'));
   root.setProperty('--btn-primary', resolve('./art/btn_primary.png'));
   root.setProperty('--btn-ad', resolve('./art/btn_ad.png'));
@@ -73,6 +74,40 @@ const engine = new CursedRushEngine(canvas, save, {
   onEnd: handleRunEnd,
 });
 
+type Glyph = 'coin' | 'trophy' | 'pause' | 'sound' | 'muted' | 'left' | 'right' | 'lock'
+  | 'swords' | 'heroes' | 'up' | 'home' | 'again' | 'play';
+
+function glyph(name: Glyph): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.classList.add('ui-icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', '#glyph-' + name);
+  svg.append(use);
+  return svg;
+}
+
+function action(id: string, icon: Glyph, label: string): void {
+  $(id).replaceChildren(glyph(icon), label);
+}
+
+function rewardAction(id: string, label: string): void {
+  const badge = document.createElement('small');
+  badge.textContent = I18N[save.lang].adLabel;
+  $(id).replaceChildren(label, badge);
+}
+
+document.querySelectorAll('.coin-chip, .reward-value').forEach(el => el.prepend(glyph('coin')));
+document.querySelector('.record-chip')!.prepend(glyph('trophy'));
+document.querySelector('.kill-chip')!.prepend(glyph('swords'));
+$('btn-pause').append(glyph('pause'));
+$('btn-lvl-prev').append(glyph('left'));
+for (const id of ['btn-mute', 'btn-menu-mute']) {
+  $(id).append(glyph('sound'));
+  $(id).setAttribute('aria-pressed', 'true');
+}
+
 function showToast(text: string): void {
   bannerToast.textContent = text;
   bannerToast.classList.remove('hidden');
@@ -119,50 +154,59 @@ function refreshLevelPicker(): void {
   prevBtn.disabled = save.stage <= 1;
   const nextLocked = save.stage >= save.maxStage;
   nextBtn.disabled = nextLocked;
-  nextBtn.textContent = save.stage >= LEVELS.length ? '✓' : nextLocked ? '🔒' : '▶';
+  nextBtn.replaceChildren(glyph(nextLocked && save.stage < LEVELS.length ? 'lock' : 'right'));
   engine.applyBiome(save.stage);
 }
 
 function applyLang(lang: Lang): void {
   save.lang = lang;
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
   persistSave(save);
   engine.setSave(save);
 
   const t = I18N[lang];
-  $('btn-lang-zh').classList.toggle('active', lang === 'zh');
-  $('btn-lang-en').classList.toggle('active', lang === 'en');
+  for (const locale of ['zh', 'en']) {
+    const button = $(`btn-lang-${locale}`);
+    button.classList.toggle('active', lang === locale);
+    button.setAttribute('aria-pressed', String(lang === locale));
+  }
 
+  $('btn-lvl-prev').setAttribute('aria-label', t.previous);
+  $('btn-lvl-next').setAttribute('aria-label', t.following);
+  $('btn-pause').setAttribute('aria-label', t.pause);
+  for (const id of ['btn-mute', 'btn-menu-mute']) $(id).setAttribute('aria-label', t.sound);
   $('menu-kicker').textContent = t.kicker;
   $('menu-title-main').textContent = t.titleMain;
   $('menu-subtitle').textContent = t.subtitle;
-  $('btn-play').textContent = t.play;
-  $('btn-play-ad').textContent = t.playBoost;
-  $('btn-heroes').textContent = t.heroes;
-  $('btn-dojo').textContent = t.dojo;
+  action('btn-play', 'swords', t.play);
+  rewardAction('btn-play-ad', t.playBoost);
+  action('btn-heroes', 'heroes', t.heroes);
+  action('btn-dojo', 'up', t.dojo);
   $('controls-hint').textContent = t.controls;
 
   $('heroes-title').textContent = t.heroesTitle;
-  $('btn-heroes-ad').textContent = t.heroFreeLv;
-  $('btn-heroes-close').textContent = t.back;
+  rewardAction('btn-heroes-ad', t.heroFreeLv);
+  action('btn-heroes-close', 'left', t.back);
 
   $('dojo-title').textContent = t.dojo;
-  $('btn-dojo-ad').textContent = t.dojoAdCoins;
-  $('btn-dojo-close').textContent = t.back;
+  rewardAction('btn-dojo-ad', t.dojoAdCoins);
+  action('btn-dojo-close', 'left', t.back);
 
   $('cards-title').textContent = t.checkpointTitle;
   $('cards-sub').textContent = t.checkpointSub;
-  $('btn-cards-all').textContent = t.allCardsAd;
-  $('btn-cards-reroll').textContent = t.rerollAd;
+  rewardAction('btn-cards-all', t.allCardsAd);
+  rewardAction('btn-cards-reroll', t.rerollAd);
+  action('btn-end-menu', 'home', t.menu);
 
   $('pause-title').textContent = t.pause;
-  $('btn-resume').textContent = t.resume;
-  $('btn-restart').textContent = t.restart;
-  $('btn-quit').textContent = t.quit;
+  action('btn-resume', 'play', t.resume);
+  action('btn-restart', 'again', t.restart);
+  action('btn-quit', 'home', t.quit);
 
   $('end-kills-k').textContent = t.kills;
   $('end-coins-k').textContent = t.reward;
   $('end-squad-k').textContent = t.squad;
-  $('btn-end-dojo').textContent = t.dojo;
+  action('btn-end-dojo', 'up', t.dojo);
 
   $('domain-title').textContent = t.domainTitle;
 
@@ -185,6 +229,7 @@ function refreshChampionPreview(): void {
   $('champ-name').textContent = `${hero.name[save.lang]} Lv.${lv}`;
   $('champ-role').textContent = hero.role[save.lang];
   HERO_DEFS.forEach((h) => {
+    $(`champ-${h.id}`).setAttribute('aria-pressed', String(h.id === save.selectedHero));
     $(`champ-${h.id}`).classList.toggle('active', h.id === save.selectedHero);
     $(`champ-${h.id}-lv`).textContent = `Lv.${save.heroLevels[h.id] ?? 1}`;
   });
@@ -196,6 +241,7 @@ function renderHeroes(): void {
   $('heroes-coins').textContent = `${save.coins}`;
   const t = I18N[save.lang];
 
+  $<HTMLButtonElement>('btn-heroes-ad').disabled = save.heroLevels[save.selectedHero] >= 20;
   for (const h of HERO_DEFS) {
     const lv = save.heroLevels[h.id] ?? 1;
     const isSel = save.selectedHero === h.id;
@@ -210,11 +256,11 @@ function renderHeroes(): void {
       <img class="hero-avatar" src="${h.previewSprite}" alt="${h.id}" />
       <div class="hero-meta">
         <div class="hero-title-row">
-          <div class="hero-name">${h.name[save.lang]} <span style="color:${h.accent}">Lv.${lv}</span></div>
+          <div class="hero-name">${h.name[save.lang]} <span class="level-tag">Lv.${lv}</span></div>
         </div>
         <div class="hero-role">${h.role[save.lang]}</div>
         <div class="hero-ability">${h.ability[save.lang]}</div>
-        <div class="hero-stats">ATK ${atk} · ♥ ${hp}</div>
+        <div class="hero-stats">ATK ${atk} · HP ${hp}</div>
       </div>
     `;
 
@@ -223,6 +269,7 @@ function renderHeroes(): void {
 
     const selBtn = document.createElement('button');
     selBtn.className = `hero-sel-btn${isSel ? ' active' : ''}`;
+    selBtn.setAttribute('aria-pressed', String(isSel));
     selBtn.textContent = isSel ? t.heroSelected : t.heroSelect;
     selBtn.addEventListener('click', () => {
       save.selectedHero = h.id;
@@ -234,7 +281,8 @@ function renderHeroes(): void {
 
     const upBtn = document.createElement('button');
     upBtn.className = 'hero-up-btn';
-    upBtn.textContent = isMax ? t.max : `${t.heroUpgrade} ✦${cost}`;
+    if (isMax) upBtn.textContent = t.max;
+    else upBtn.append(t.heroUpgrade, glyph('coin'), String(cost));
     upBtn.disabled = isMax || save.coins < cost;
     upBtn.addEventListener('click', () => {
       if (isMax || save.coins < cost) return;
@@ -323,11 +371,16 @@ function showCardsOverlay(cards: CardDef[]): void {
   for (const card of cards) {
     const btn = document.createElement('button');
     btn.className = 'rogue-card';
+    btn.dataset.seal = card.id;
     btn.innerHTML = `
-      <div class="rogue-icon">${card.icon}</div>
-      <div class="rogue-tag">${card.tag[save.lang]}</div>
-      <div class="rogue-title">${card.title[save.lang]}</div>
-      <div class="rogue-desc">${card.desc[save.lang]}</div>
+      <span class="rogue-icon" aria-hidden="true"></span>
+      <span class="rogue-copy">
+        <span class="rogue-heading">
+          <strong>${card.title[save.lang]}</strong>
+          <span class="rogue-tag">${card.tag[save.lang]}</span>
+        </span>
+        <span class="rogue-desc">${card.desc[save.lang]}</span>
+      </span>
     `;
     btn.addEventListener('click', () => {
       overlayCards.classList.add('hidden');
@@ -336,7 +389,21 @@ function showCardsOverlay(cards: CardDef[]): void {
     grid.appendChild(btn);
   }
   overlayCards.classList.remove('hidden');
+  overlayCards.scrollTop = 0;
+  grid.querySelector('button')?.focus({ preventScroll: true });
 }
+
+overlayCards.addEventListener('keydown', (event) => {
+  const controls = Array.from(overlayCards.querySelectorAll('button'));
+  const index = controls.indexOf(document.activeElement as HTMLButtonElement);
+  if (index < 0) return;
+  const forward = event.key === 'ArrowDown' || event.key === 'ArrowRight';
+  const backward = event.key === 'ArrowUp' || event.key === 'ArrowLeft';
+  if (!forward && !backward && event.key !== 'Tab') return;
+  event.preventDefault();
+  const step = backward || (event.key === 'Tab' && event.shiftKey) ? -1 : 1;
+  controls[(index + step + controls.length) % controls.length].focus();
+});
 
 function handleRunEnd(victory: boolean, kills: number, rewardCoins: number, squadLeft: number): void {
   const t = I18N[save.lang];
@@ -356,23 +423,16 @@ function handleRunEnd(victory: boolean, kills: number, rewardCoins: number, squa
   refreshMenuMeta();
   refreshLevelPicker();
 
-  $('end-kicker').textContent = victory ? t.victoryKicker : t.defeatKicker;
-  $('end-kicker').style.color = victory ? '#38bdf8' : '#fb7185';
+  $('end-kicker').replaceChildren(glyph(victory ? 'trophy' : 'swords'), victory ? t.victoryKicker : t.defeatKicker);
   $('end-title').textContent = victory ? t.victoryTitle : t.defeatTitle;
   $('end-kills').textContent = `${kills}`;
   $('end-coins').textContent = `${rewardCoins}`;
   $('end-squad').textContent = `${squadLeft}/5`;
-  $('btn-end-next').textContent = victory ? t.next : t.retry;
+  action('btn-end-next', victory ? 'right' : 'again', victory ? t.next : t.retry);
 
   // Rewarded Ad CTA on End Screen: Revive on defeat (1st time), or ×5 Coins on victory / post-revive defeat!
-  const endAdBtn = $('btn-end-ad');
-  if (!victory && canReviveNow) {
-    endAdBtn.textContent = t.reviveAd;
-    endAdBtn.classList.remove('hidden');
-  } else {
-    endAdBtn.textContent = t.tripleAd;
-    endAdBtn.classList.remove('hidden');
-  }
+  rewardAction('btn-end-ad', !victory && canReviveNow ? t.reviveAd : t.tripleAd);
+  $('btn-end-ad').classList.remove('hidden');
 }
 
 function renderDojo(): void {
@@ -389,15 +449,21 @@ function renderDojo(): void {
 
     const row = document.createElement('div');
     row.className = 'dojo-item';
+    row.dataset.seal = {
+      squad: 'shadowClone', damage: 'lightning', cooldown: 'rapidFire', income: 'magnetShield', domain: 'purpleAmp',
+    }[def.id];
     row.innerHTML = `
+      <span class="rogue-icon" aria-hidden="true"></span>
       <div class="dojo-info">
-        <div class="dojo-name">${def.title[save.lang]} <span style="color:#38bdf8">Lv.${lvl}</span></div>
+        <div class="dojo-name">${def.title[save.lang]} <span class="level-tag">Lv.${lvl}</span></div>
         <div class="dojo-desc">${def.desc(lvl, save.lang)}</div>
       </div>
     `;
     const btn = document.createElement('button');
     btn.className = 'dojo-buy';
-    btn.textContent = isMax ? t.max : `✦ ${cost}`;
+    if (isMax) btn.textContent = t.max;
+    else btn.append(glyph('coin'), String(cost));
+    btn.setAttribute('aria-label', `${def.title[save.lang]} · ${isMax ? t.max : cost + ' ' + t.coins}`);
     btn.disabled = !canBuy;
     btn.addEventListener('click', () => {
       if (save.coins < cost || lvl >= def.maxLevel) return;
@@ -461,6 +527,7 @@ $('btn-play-ad').addEventListener('click', async () => {
 $('btn-heroes').addEventListener('click', () => {
   renderHeroes();
   overlayHeroes.classList.remove('hidden');
+  $('heroes-list').scrollTop = 0;
 });
 
 $('btn-heroes-close').addEventListener('click', () => {
@@ -484,6 +551,7 @@ $('btn-heroes-ad').addEventListener('click', async () => {
 $('btn-dojo').addEventListener('click', () => {
   renderDojo();
   overlayDojo.classList.remove('hidden');
+  $('dojo-list').scrollTop = 0;
 });
 
 // Ad Placement 2: Free +180 coins in Dojo
@@ -495,7 +563,7 @@ $('btn-dojo-ad').addEventListener('click', async () => {
     engine.setSave(save);
     refreshMenuMeta();
     renderDojo();
-    showToast('+180 ✦');
+    showToast('+180 ' + I18N[save.lang].coins);
   }
 });
 
@@ -503,21 +571,29 @@ $('btn-dojo-close').addEventListener('click', () => {
   overlayDojo.classList.add('hidden');
 });
 
-// Ad Placement 3 & 4: Take ALL 3 Cards or Reroll Cards
-$('btn-cards-all').addEventListener('click', async () => {
-  const ok = await ads.showRewarded('all_cards', save.lang);
-  if (ok) {
-    overlayCards.classList.add('hidden');
-    engine.applyAllCards(currentOfferedCards.map((c) => c.id));
+// Prevent repeated selections (including keyboard activation) behind the reward overlay.
+async function requestSealReward(placement: 'all_cards' | 'reroll_cards'): Promise<void> {
+  const controls = overlayCards.querySelectorAll('button');
+  const previous = document.activeElement as HTMLElement | null;
+  controls.forEach(button => { button.disabled = true; });
+  let granted = false;
+  try {
+    granted = await ads.showRewarded(placement, save.lang);
+  } finally {
+    controls.forEach(button => { button.disabled = false; });
+    if (!granted) previous?.focus();
   }
-});
-
-$('btn-cards-reroll').addEventListener('click', async () => {
-  const ok = await ads.showRewarded('reroll_cards', save.lang);
-  if (ok) {
+  if (!granted) return;
+  if (placement === 'reroll_cards') {
     engine.rerollCards();
+  } else {
+    overlayCards.classList.add('hidden');
+    engine.applyAllCards(currentOfferedCards.map(card => card.id));
   }
-});
+}
+
+$('btn-cards-all').addEventListener('click', () => requestSealReward('all_cards'));
+$('btn-cards-reroll').addEventListener('click', () => requestSealReward('reroll_cards'));
 
 // Ad Placement 5: Revive on defeat OR 5× Coins on victory / after revive
 $('btn-end-ad').addEventListener('click', async () => {
@@ -538,16 +614,17 @@ $('btn-end-ad').addEventListener('click', async () => {
       refreshMenuMeta();
       $('end-coins').textContent = `${lastRewardCoins * 5}`;
       $('btn-end-ad').classList.add('hidden');
-      showToast(`×5! +${bonus} ✦`);
+      showToast(`×5! +${bonus} ${I18N[save.lang].coins}`);
     }
   }
 });
 
 function handleToggleMute(): void {
   const muted = engine.toggleMute();
-  const icon = muted ? '🔇' : '🔊';
-  $('btn-mute').textContent = icon;
-  $('btn-menu-mute').textContent = icon;
+  for (const id of ['btn-mute', 'btn-menu-mute']) {
+    $(id).replaceChildren(glyph(muted ? 'muted' : 'sound'));
+    $(id).setAttribute('aria-pressed', String(!muted));
+  }
 }
 
 $('btn-pause').addEventListener('click', () => engine.pause());
@@ -555,11 +632,13 @@ $('btn-mute').addEventListener('click', handleToggleMute);
 $('btn-menu-mute').addEventListener('click', handleToggleMute);
 $('btn-resume').addEventListener('click', () => engine.resume());
 $('btn-restart').addEventListener('click', () => engine.startStage(save.stage, false));
-$('btn-quit').addEventListener('click', () => {
+function returnToMenu(): void {
   refreshMenuMeta();
   refreshLevelPicker();
   engine.quitToMenu();
-});
+}
+$('btn-quit').addEventListener('click', returnToMenu);
+$('btn-end-menu').addEventListener('click', returnToMenu);
 
 $('btn-end-next').addEventListener('click', () => {
   engine.startStage(save.stage, false);
@@ -567,6 +646,7 @@ $('btn-end-next').addEventListener('click', () => {
 $('btn-end-dojo').addEventListener('click', () => {
   renderDojo();
   overlayDojo.classList.remove('hidden');
+  $('dojo-list').scrollTop = 0;
 });
 
 $('btn-domain').addEventListener('click', () => engine.triggerDomain());
@@ -624,6 +704,7 @@ window.addEventListener('keydown', unlockMenuAudio);
     './art/vfx_katana_spin.png',
     './art/vfx_mage_talisman.png',
     './art/vfx_ninja_fan.png',
+    './art/seals.webp',
     './art/icon_skill_dash.png',
     './art/icon_skill_slash.png',
     './art/icon_skill_blackflash.png',

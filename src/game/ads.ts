@@ -88,7 +88,7 @@ export class RewardedAdService {
       free_hero_lv: { zh: '免费升级当前英雄 +1 级', en: 'Free +1 Level for Active Hero' },
     };
 
-    this.titleEl.textContent = lang === 'zh' ? '激励视频广告' : 'REWARDED VIDEO AD';
+    this.titleEl.textContent = lang === 'zh' ? '激励视频广告' : 'Rewarded ad';
     this.descEl.textContent = labels[placement][lang];
     this.modal.classList.remove('hidden');
 
