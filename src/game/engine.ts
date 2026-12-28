@@ -254,12 +254,39 @@ export class CursedRushEngine {
   private grassMat!: THREE.MeshStandardMaterial;
   private riverMat!: THREE.MeshStandardMaterial;
   private railMat!: THREE.MeshStandardMaterial;
-  private toriiMat!: THREE.MeshStandardMaterial;
+  private lacquer = new THREE.Color();
+  private meadow!: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  private grassArt!: THREE.Texture;
+  private susukiArt!: THREE.Texture;
+  private gateGeometry = new THREE.PlaneGeometry(ROAD_HALF_WIDTH - 0.55, 3.2);
   private lanternMat!: THREE.MeshStandardMaterial;
+  private bambooMist = { value: 0 };
+  private propGeo = new THREE.PlaneGeometry(1, 1);
+  private propMaterial = new THREE.MeshBasicMaterial({
+    transparent: true, alphaTest: 0.22, side: THREE.DoubleSide,
+  });
   private envPropsGroup = new THREE.Group();
-  private toriiGroup: Array<{ group: THREE.Group; lanterns: THREE.Group[]; phase: number }> = [];
+  private toriiGroup: Array<{
+    group: THREE.Group;
+    arch: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+    crown: THREE.Mesh;
+    lanterns: THREE.Group[];
+    phase: number;
+  }> = [];
   private gardenProps: GardenProp[] = [];
   private petals: PetalEntity[] = [];
+  private petalGeo = new THREE.ShapeGeometry(new THREE.Shape([
+    [0.18, 0], [0.06, 0.09], [-0.08, 0.11], [-0.18, 0.06], [-0.13, 0],
+    [-0.18, -0.06], [-0.08, -0.11], [0.06, -0.09],
+  ].map(([x, y]) => new THREE.Vector2(x, y))));
+  private leafGeo = new THREE.ShapeGeometry(new THREE.Shape([
+    [-0.24, -0.04], [-0.08, 0.06], [0.12, 0.06], [0.24, 0.02], [-0.08, -0.04],
+  ].map(([x, y]) => new THREE.Vector2(x, y))));
+  private sparkGeo = new THREE.ShapeGeometry(new THREE.Shape([
+    [0, 0.18], [0.03, 0.03], [0.1, 0], [0.03, -0.03],
+    [0, -0.18], [-0.03, -0.03], [-0.1, 0], [-0.03, 0.03],
+  ].map(([x, y]) => new THREE.Vector2(x, y))));
+  private snowGeo = new THREE.CircleGeometry(0.085, 8);
   private levelCfg: LevelConfig = getLevelConfig(1);
   private reviveUsed = false;
   private checkpointCount = 0;
@@ -669,8 +696,8 @@ export class CursedRushEngine {
 
     this.railMat = new THREE.MeshStandardMaterial({ color: '#d9534f', roughness: 0.45 });
     for (const side of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 136), this.railMat);
-      rail.position.set(side * (ROAD_HALF_WIDTH + 0.16), 0.22, -40);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 136), this.railMat);
+      rail.position.set(side * (ROAD_HALF_WIDTH + 0.08), 0.08, -40);
       this.scene.add(rail);
     }
 
@@ -698,7 +725,44 @@ export class CursedRushEngine {
       this.scene.add(pond);
     }
 
-    this.toriiMat = new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.48 });
+    this.grassArt = this.loadArtTexture('./art/grass.webp');
+    this.susukiArt = this.loadArtTexture('./art/susuki.webp');
+    this.meadow = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).translate(0, 0.5, 0),
+      new THREE.MeshBasicMaterial({ map: this.grassArt, alphaTest: 0.35 }),
+      240
+    );
+    // Two identical 60-unit stretches, translated together for a seamless wrap.
+    const blade = new THREE.Object3D();
+    for (let i = 0; i < 120; i++) {
+      const side = i % 2 ? 1 : -1;
+      const size = 0.55 + (i * 37 % 19) / 19;
+      blade.position.set(side * (ROAD_HALF_WIDTH + 0.65 + (i * 31 % 17) * 0.11), -0.08, 18 - Math.floor(i / 2));
+      blade.rotation.set(-0.35, side * (i % 5 - 2) * 0.21, 0);
+      blade.scale.set(size * 1.5, size, 1);
+      for (let j = 0; j < 2; j++) {
+        blade.updateMatrix();
+        this.meadow.setMatrixAt(i + 120 * j, blade.matrix);
+        blade.position.z -= 60;
+      }
+    }
+    this.scene.add(this.meadow);
+
+    // The bamboo illustration is cropped at the top. Dissolve its cut edge into the mist.
+    this.propMaterial.onBeforeCompile = shader => {
+      shader.uniforms.bambooMist = this.bambooMist;
+      shader.fragmentShader = 'uniform float bambooMist;\n' + shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        diffuseColor.a *= 1.0 - bambooMist * smoothstep(0.78, 1.0, vMapUv.y);`
+      );
+    };
+
+    const archArt = this.loadArtTexture('./art/torii.webp');
+    const archGeo = new THREE.PlaneGeometry(21, 10.8).translate(0, 5.25, 0);
+    const crownGeo = new THREE.PlaneGeometry(15, 2.3);
+    const uv = crownGeo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 0.79 + uv.getY(i) * 0.21);
     const darkCapMat = new THREE.MeshStandardMaterial({ color: '#2b2d42', roughness: 0.6 });
     this.lanternMat = new THREE.MeshStandardMaterial({
       color: '#fff1c1',
@@ -706,41 +770,50 @@ export class CursedRushEngine {
       emissiveIntensity: 0.85,
     });
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 4; i++) {
       const g = new THREE.Group();
-      const leftPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8.2, 10), this.toriiMat);
-      leftPillar.position.set(-ROAD_HALF_WIDTH - 1.0, 3.9, 0);
-      const rightPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8.2, 10), this.toriiMat);
-      rightPillar.position.set(ROAD_HALF_WIDTH + 1.0, 3.9, 0);
-      const topBeam = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF_WIDTH + 2.4) * 2, 0.52, 0.68), this.toriiMat);
-      topBeam.position.set(0, 7.6, 0);
-      const capBeam = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF_WIDTH + 2.7) * 2, 0.22, 0.8), darkCapMat);
-      capBeam.position.set(0, 7.95, 0);
-      const subBeam = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF_WIDTH + 1.6) * 2, 0.34, 0.48), this.toriiMat);
-      subBeam.position.set(0, 6.45, 0);
-      g.add(leftPillar, rightPillar, topBeam, capBeam, subBeam);
+      const lacquerMat = new THREE.MeshBasicMaterial({
+        map: archArt, transparent: true, alphaTest: 0.04, depthWrite: false,
+      });
+      // Repaint only the red lacquer, preserving the gold hardware and highlights.
+      lacquerMat.onBeforeCompile = shader => {
+        shader.uniforms.lacquer = { value: this.lacquer };
+        shader.fragmentShader = 'uniform vec3 lacquer;\n' + shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          vec3 c = diffuseColor.rgb;
+          float paint = smoothstep(0.0, 0.12, c.r - 3.8 * c.g);
+          diffuseColor.rgb = mix(c, vec3(c.g) + lacquer * c.r * 1.35, paint);`
+        );
+      };
+      const arch = new THREE.Mesh(archGeo, lacquerMat);
+      const crown = new THREE.Mesh(crownGeo, lacquerMat);
+      crown.position.set(0, 10.08, -0.05);
+      // Hordes sort as one instanced batch. Depth-test the arch after their cutouts.
+      crown.renderOrder = arch.renderOrder = 1;
+      g.add(arch, crown);
 
       const lanterns: THREE.Group[] = [];
       for (const lx of [-ROAD_HALF_WIDTH + 0.5, ROAD_HALF_WIDTH - 0.5]) {
         const pivot = new THREE.Group();
-        pivot.position.set(lx, 6.3, 0);
+        pivot.position.set(lx, 7.3, 0.1);
         const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.65, 6), darkCapMat);
         cord.position.y = -0.32;
         const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), this.lanternMat);
         body.scale.set(0.95, 1.25, 0.95);
         body.position.y = -0.9;
-        const rimTop = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.1, 10), this.toriiMat);
+        const rimTop = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.1, 10), darkCapMat);
         rimTop.position.y = -0.5;
-        const rimBot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 10), this.toriiMat);
+        const rimBot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 10), darkCapMat);
         rimBot.position.y = -1.3;
         pivot.add(cord, body, rimTop, rimBot);
         g.add(pivot);
         lanterns.push(pivot);
       }
 
-      g.position.z = -i * 26;
+      g.position.z = -i * 36;
       this.scene.add(g);
-      this.toriiGroup.push({ group: g, lanterns, phase: i * 1.3 });
+      this.toriiGroup.push({ group: g, arch, crown, lanterns, phase: i * 1.3 });
     }
   }
 
@@ -781,13 +854,27 @@ export class CursedRushEngine {
     this.riverMat.emissive.set(cfg.riverEmissive);
     this.riverMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.85 : cfg.propStyle === 'void' || cfg.propStyle === 'neon' ? 0.45 : 0.22;
     this.railMat.color.set(cfg.toriiColor);
-    this.toriiMat.color.set(cfg.toriiColor);
-    this.toriiMat.emissive.set(cfg.propStyle === 'hell' ? '#ff2a00' : cfg.propStyle === 'neon' ? '#e11d48' : '#000000');
-    this.toriiMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.5 : cfg.propStyle === 'neon' ? 0.35 : 0;
+    this.lacquer.set(cfg.toriiColor);
+    for (const { group, crown, lanterns } of this.toriiGroup) {
+      crown.visible = ['lotus', 'maple', 'cloud', 'hell'].includes(cfg.propStyle);
+      group.scale.y = cfg.propStyle === 'cloud' ? 1.24 : cfg.propStyle === 'bamboo' ? 1.12 : 1;
+      for (const lantern of lanterns) lantern.scale.y = cfg.propStyle === 'neon' ? 1.65 : 1;
+    }
+    const reeds = ['peach', 'lotus', 'maple', 'snow', 'cloud'].includes(cfg.propStyle);
+    this.meadow.visible = !['neon', 'void', 'hell'].includes(cfg.propStyle);
+    this.meadow.material.map = reeds ? this.susukiArt : this.grassArt;
+    this.meadow.material.color.set(cfg.propStyle === 'lotus' ? '#77afff' :
+      cfg.propStyle === 'snow' ? '#a6efff' : cfg.propStyle === 'maple' ? '#ff9250' :
+      cfg.propStyle === 'bamboo' ? '#66ecb5' : '#ffffff');
+    this.meadow.scale.y = reeds ? 1.4 : 1;
     this.lanternMat.emissive.set(cfg.lanternColor);
 
     // Recolor fluttering petals / fireflies / embers / snow
+    const particle = cfg.propStyle === 'snow' ? this.snowGeo :
+      cfg.propStyle === 'bamboo' ? this.leafGeo :
+      ['sakura', 'peach', 'maple'].includes(cfg.propStyle) ? this.petalGeo : this.sparkGeo;
     this.petals.forEach((p, idx) => {
+      p.mesh.geometry = particle;
       (p.mesh.material as THREE.MeshBasicMaterial).color.set(cfg.petalColors[idx % cfg.petalColors.length]);
       p.vy = cfg.propStyle === 'hell' || cfg.propStyle === 'void' ? 1.5 + Math.random() * 1.4 : -1.1 - Math.random() * 0.9;
     });
@@ -820,21 +907,8 @@ export class CursedRushEngine {
       this.propTexCache.set(cfg.propSprite, propTex);
     }
 
-    const propTint =
-      cfg.id === 2
-        ? '#ffe2cc'
-        : cfg.id === 4
-          ? '#a5d8ff'
-          : '#ffffff';
-
-    const cardGeo = new THREE.PlaneGeometry(1, 1);
-    const propMat = new THREE.MeshBasicMaterial({
-      map: propTex,
-      color: propTint,
-      transparent: true,
-      alphaTest: 0.22,
-      side: THREE.DoubleSide,
-    });
+    this.propMaterial.map = propTex;
+    this.bambooMist.value = cfg.propStyle === 'bamboo' ? 1 : 0;
 
     const loadedImg = propTex.image as { width?: number; height?: number } | undefined;
     const initAspect =
@@ -851,9 +925,9 @@ export class CursedRushEngine {
       const prop = new THREE.Group();
 
       const baseH = isOuter ? 10.2 + (i % 3) * 1.4 : 7.6 + (i % 3) * 1.05;
-      const flip = ((i + (side > 0 ? 1 : 0)) % 2 === 0 ? 1 : -1);
+      const flip = rowIdx % 3 === 0 ? side : -side;
 
-      const card = new THREE.Mesh(cardGeo, propMat);
+      const card = new THREE.Mesh(this.propGeo, this.propMaterial);
       card.userData.flip = flip;
       card.userData.baseH = baseH;
       card.scale.set(flip * baseH * initAspect, baseH, 1);
@@ -884,7 +958,6 @@ export class CursedRushEngine {
   }
 
   private buildFallingPetals(): void {
-    const petalGeo = new THREE.PlaneGeometry(0.42, 0.26);
     const petalMats = [
       new THREE.MeshBasicMaterial({ color: '#ffb7d5', side: THREE.DoubleSide, transparent: true, opacity: 0.94 }),
       new THREE.MeshBasicMaterial({ color: '#ffd9e8', side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
@@ -892,7 +965,7 @@ export class CursedRushEngine {
     ];
 
     for (let i = 0; i < 105; i++) {
-      const mesh = new THREE.Mesh(petalGeo, petalMats[i % petalMats.length]);
+      const mesh = new THREE.Mesh(this.petalGeo, petalMats[i % petalMats.length]);
       mesh.position.set((Math.random() - 0.5) * 28, 1 + Math.random() * 15, -48 + Math.random() * 72);
       mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
       this.scene.add(mesh);
@@ -1549,14 +1622,24 @@ export class CursedRushEngine {
   }
 
   private animateGarden(dt: number): void {
-    this.roadTex.offset.y -= dt * 0.9;
-    this.terrainTex.offset.y -= dt * 0.68;
+    const travel = RUN_SCROLL_SPEED * dt;
+    // Rotating the XY planes onto XZ makes increasing V point away from the camera.
+    this.roadTex.offset.y += travel * this.roadTex.repeat.y / 136;
+    this.terrainTex.offset.y += travel * this.terrainTex.repeat.y / 180;
+    this.meadow.position.z = (this.meadow.position.z + travel) % 60;
     this.riverTex.offset.y -= dt * 1.15;
 
     for (const item of this.toriiGroup) {
       item.group.position.z += RUN_SCROLL_SPEED * dt;
-      if (item.group.position.z > 22) item.group.position.z -= 130;
+      if (item.group.position.z > 8) item.group.position.z -= 144;
+      // Fade the lintel before it can cross the player's sight line.
+      const distance = -item.group.position.z;
+      item.arch.material.opacity = THREE.MathUtils.smoothstep(distance, 7, 21)
+        * (1 - THREE.MathUtils.smoothstep(distance, 40, 67));
+      item.group.visible = item.arch.material.opacity > 0;
+      if (!item.group.visible) continue;
       item.lanterns.forEach((l, idx) => {
+        l.scale.x = l.scale.z = item.arch.material.opacity;
         l.rotation.z = Math.sin(this.animTime * 2.6 + item.phase + idx) * 0.16;
         l.rotation.x = Math.cos(this.animTime * 2.1 + item.phase) * 0.08;
       });
@@ -1573,13 +1656,14 @@ export class CursedRushEngine {
       p.mesh.position.x += (p.vx + Math.sin(this.animTime * 2.5 + p.phase) * 1.2) * dt;
       p.mesh.position.y += p.vy * dt;
       p.mesh.position.z += p.vz * dt;
+      p.mesh.scale.setScalar(1 - THREE.MathUtils.smoothstep(p.mesh.position.z, 8, 17));
       p.mesh.rotation.x += p.spinX * dt;
       p.mesh.rotation.y += p.spinY * dt;
       const rising = p.vy > 0;
       if (
         (!rising && p.mesh.position.y < 0.2) ||
         (rising && p.mesh.position.y > 15) ||
-        p.mesh.position.z > 22 ||
+        p.mesh.position.z > 17 ||
         p.mesh.position.x < -14
       ) {
         p.mesh.position.set(
@@ -1958,21 +2042,10 @@ export class CursedRushEngine {
       const group = new THREE.Group();
       const { label, sub, positive, special } = this.formatGate(spec.kind, spec.value, lang);
       const tex = createGateTexture(label, sub, positive, special);
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide });
-      const panel = new THREE.Mesh(new THREE.PlaneGeometry(gateW, 2.75), mat);
-      panel.position.y = 1.55;
-
-      const frameMat = new THREE.MeshStandardMaterial({
-        color: '#fff7ed',
-        emissive: positive ? '#38bdf8' : '#f43f5e',
-        emissiveIntensity: 0.3,
-      });
-      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.1, 0.22), frameMat);
-      leftPost.position.set(-gateW * 0.5, 1.55, 0);
-      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.1, 0.22), frameMat);
-      rightPost.position.set(gateW * 0.5, 1.55, 0);
-
-      group.add(panel, leftPost, rightPost);
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.1 });
+      const panel = new THREE.Mesh(this.gateGeometry, mat);
+      panel.position.y = 1.6;
+      group.add(panel);
       group.position.set(x, 0, z);
       this.scene.add(group);
 

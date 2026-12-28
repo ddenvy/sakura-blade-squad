@@ -26,38 +26,44 @@ function drawBiomeTerrain(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): voi
   const base = cfg?.grassColor ?? '#78cf68';
   const style = cfg?.propStyle ?? 'sakura';
   const petals = cfg?.petalColors ?? ['#ffb7d5', '#ffd9e8', '#fff5b8'];
-  const canopies = cfg?.canopyColors ?? ['#ffb3d1', '#ff8fb8'];
-
+  const random = seededBrush(cfg?.id ?? 1);
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Painterly anime brush blotches for rich depth
-  for (let i = 0; i < 65; i++) {
-    const x = (i * 97) % 512;
-    const y = (i * 151) % 512;
-    const r = 24 + (i % 4) * 18;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.12)';
-    ctx.beginPath();
-    ctx.ellipse(x, y, r * 1.3, r * 0.85, (i % 6) * 0.5, 0, Math.PI * 2);
-    ctx.fill();
+  // Overlapping washes and paired strokes suggest banks of leaves in dappled light.
+  for (let i = 0; i < 95; i++) {
+    const x = random() * 512, y = random() * 512;
+    const r = 15 + random() * 43;
+    const wash = ctx.createRadialGradient(x, y, 0, x, y, r);
+    wash.addColorStop(0, i % 3 ? '#15144142' : '#fff8b75c');
+    wash.addColorStop(1, '#15144100');
+    ctx.fillStyle = wash;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
   if (style === 'hell') {
-    // Glowing lava cracks across obsidian hell crust
-    ctx.strokeStyle = '#ff4500';
-    ctx.shadowColor = '#ff7b00';
-    ctx.shadowBlur = 14;
-    ctx.lineWidth = 4;
-    for (let i = 0; i < 12; i++) {
+    // Fractured basalt with narrow hot cores branching from the main fissures.
+    ctx.shadowColor = '#ff4600';
+    ctx.shadowBlur = 9;
+    for (let i = 0; i < 14; i++) {
+      let x = random() * 512, y = random() * 512;
       ctx.beginPath();
-      let x = (i * 83) % 512;
-      let y = (i * 119) % 512;
       ctx.moveTo(x, y);
-      for (let s = 0; s < 4; s++) {
-        x += ((i + s) % 2 === 0 ? 1 : -1) * (32 + (s * 17) % 45);
-        y += 38 + (i * 7) % 35;
+      for (let j = 0; j < 7; j++) {
+        x += random() * 92 - 46;
+        y += random() * 54;
         ctx.lineTo(x, y);
+        if (j % 3 === 0) {
+          ctx.lineTo(x + 42, y - 9);
+          ctx.lineTo(x + 64, y + 12);
+          ctx.moveTo(x, y);
+        }
       }
+      ctx.strokeStyle = '#e63000';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd057';
+      ctx.lineWidth = 1.8;
       ctx.stroke();
     }
     ctx.shadowBlur = 0;
@@ -103,18 +109,53 @@ function drawBiomeTerrain(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): voi
       ctx.fill();
     }
   } else {
-    // Lush anime meadow tufts, colorful wildflowers, maple leaves or snowflakes!
-    for (let i = 0; i < 90; i++) {
-      const x = (i * 61 + 17) % 512;
-      const y = (i * 103 + 29) % 512;
-      ctx.fillStyle = i % 3 === 0 ? canopies[i % canopies.length] : petals[i % petals.length];
-      ctx.globalAlpha = style === 'snow' ? 0.85 : 0.78;
-      ctx.beginPath();
-      ctx.ellipse(x, y, 6 + (i % 4) * 2, 3.5 + (i % 3), (i * 0.7) % Math.PI, 0, Math.PI * 2);
-      ctx.fill();
+    for (let i = 0; i < 420; i++) {
+      const x = random() * 512, y = random() * 512;
+      if (style === 'lotus') {
+        ctx.fillStyle = i % 2 ? '#258a9060' : '#78c9ce44';
+        ctx.beginPath();
+        ctx.ellipse(x, y, 12, 7, 0, 0.2, 6);
+        ctx.lineTo(x, y);
+        ctx.fill();
+      } else if (style !== 'snow') {
+        for (let j = -2; j <= 2; j++) {
+          ctx.fillStyle = j % 2 ? '#16335255' : '#fffbad66';
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.quadraticCurveTo(x + j * 2, y - 9, x + j * 7 + 4, y - random() * 18);
+          ctx.lineTo(x + 5, y);
+          ctx.fill();
+        }
+      }
+      if (i % 5 === 0 || style === 'snow') {
+        blossom(ctx, x, y, style === 'snow' ? 2 : 6, petals[i % petals.length]);
+      }
     }
-    ctx.globalAlpha = 1;
   }
+}
+
+function seededBrush(seed: number) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function blossom(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  for (let i = 0; i < 5; i++) {
+    ctx.rotate(2 * Math.PI / 5);
+    ctx.beginPath();
+    ctx.ellipse(0, -r * 0.57, r * 0.32, r * 0.55, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#fff2ad';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 export function createRiverTexture(cfg?: LevelConfig): THREE.CanvasTexture {
@@ -179,6 +220,7 @@ export function createRoadTexture(cfg?: LevelConfig): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(1, 10);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -204,86 +246,137 @@ function drawBiomeRoad(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): void {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Flagstones / ornate anime temple stepping stones with luminous bevels
-  const lineCol =
-    style === 'hell'
-      ? 'rgba(255, 80, 0, 0.85)'
-      : style === 'void'
-        ? 'rgba(232, 121, 249, 0.6)'
-        : style === 'neon'
-          ? 'rgba(56, 189, 248, 0.55)'
-          : 'rgba(110, 82, 74, 0.28)';
-  ctx.strokeStyle = lineCol;
-  ctx.lineWidth = style === 'hell' ? 5 : 4;
-  for (let row = 0; row < 4; row++) {
-    const y = row * 128;
-    // Soft highlight bevel under each stone seam
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(42, y + 3, 428, 7);
-    ctx.beginPath();
-    ctx.moveTo(40, y);
-    ctx.lineTo(472, y);
-    ctx.stroke();
-    const offset = row % 2 === 0 ? 0 : 80;
-    for (let x = 80 + offset; x < 450; x += 160) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 128);
-      ctx.stroke();
-    }
-  }
+  const rand = seededBrush(cfg?.id ?? 1);
+  const glow = cfg?.lanternColor ?? '#ffdc92';
+  const wood = style === 'peach' || style === 'maple' || style === 'bamboo';
+  const magic = style === 'void' || style === 'hell' || style === 'neon';
+  const trim = style === 'hell' ? '#ff9037' : magic ? glow : style === 'snow' || style === 'lotus' ? '#baf8ff' : '#ffe4a3';
+  const rows = style === 'bamboo' ? 24 : wood ? 12 : style === 'cloud' ? 4 : 6;
+  const h = 512 / rows;
+  ctx.save();
 
-  // Hell molten lava veins glowing through cracked basalt!
-  if (style === 'hell') {
-    ctx.strokeStyle = '#ff6b00';
-    ctx.shadowColor = '#ff2a00';
-    ctx.shadowBlur = 12;
-    ctx.lineWidth = 3.5;
-    for (let i = 0; i < 8; i++) {
-      ctx.beginPath();
-      let cx = 60 + (i * 53) % 390;
-      let cy = (i * 71) % 512;
-      ctx.moveTo(cx, cy);
-      for (let s = 0; s < 4; s++) {
-        cx += ((i + s) % 2 === 0 ? 1 : -1) * 42;
-        cy += 48;
-        ctx.lineTo(cx, cy);
+  // Setts, lacquered planks, bundled bamboo or glass panels, with chipped bevels.
+  for (let row = 0; row < rows; row++) {
+    const y = row * h;
+    const joints = wood || style === 'neon' ? [] : row % 2 ? [148, 364] : [256];
+    const ends = [32, ...joints, 480];
+    for (let j = 1; j < ends.length; j++) {
+      const x = ends[j - 1], w = ends[j] - x;
+      const shade = ctx.createLinearGradient(0, y, 0, y + h);
+      shade.addColorStop(0, '#231b4070');
+      shade.addColorStop(0.04, '#fffbea70');
+      shade.addColorStop(0.12, rand() > 0.5 ? '#ffffec23' : '#4523450e');
+      shade.addColorStop(1, style === 'bamboo' ? '#12372d88' : '#21183922');
+      ctx.fillStyle = shade;
+      roundRect(ctx, x + 1, y, w - 2, h, wood ? 2 : 7);
+      ctx.fill();
+      ctx.strokeStyle = magic ? trim + '66' : '#30223e40';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      for (let i = 0; i < (wood ? 13 : 28); i++) {
+        ctx.fillStyle = rand() > 0.5 ? '#fff6d726' : '#21113112';
+        ctx.beginPath();
+        ctx.ellipse(x + 15 + rand() * (w - 30), y + 4 + rand() * (h - 8),
+          wood ? rand() * 43 : rand() * 12, 0.4 + rand() * 1.4, wood ? 0 : -0.38, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.stroke();
     }
-    ctx.shadowBlur = 0;
   }
 
-  // Ornate colorful side curbs + golden trim line
-  ctx.fillStyle = edge;
-  ctx.fillRect(0, 0, 34, 512);
-  ctx.fillRect(478, 0, 34, 512);
-  ctx.fillStyle = cfg?.lanternColor ?? '#fde047';
-  ctx.fillRect(34, 0, 6, 512);
-  ctx.fillRect(472, 0, 6, 512);
-
-  // Scattered vivid petals / embers / crystals
-  for (let i = 0; i < 64; i++) {
-    const x = 44 + (i * 67) % 424;
-    const y = (i * 97) % 512;
+  // Leave the middle quiet. Concentrate shadows, glints and debris at the verges.
+  for (const side of [1, -1]) {
     ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate((i * 1.1) % (Math.PI * 2));
-    ctx.fillStyle = petals[i % petals.length];
-    ctx.globalAlpha = 0.86;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 6.5, 3.6, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (side < 0) { ctx.translate(512, 0); ctx.scale(-1, 1); }
+    const shade = ctx.createLinearGradient(28, 0, 160, 0);
+    shade.addColorStop(0, '#23163765');
+    shade.addColorStop(1, '#23163700');
+    ctx.fillStyle = shade;
+    ctx.fillRect(28, 0, 132, 512);
+    ctx.fillStyle = edge;
+    ctx.fillRect(0, 0, 32, 512);
+    ctx.fillStyle = '#180f35a6';
+    ctx.fillRect(0, 0, 32, 512);
+    ctx.fillStyle = trim;
+    ctx.fillRect(3, 0, 2, 512);
+    ctx.fillRect(28, 0, 3, 512);
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = 1.6;
+    for (let y = 32; y < 512; y += 64) {
+      ctx.beginPath();
+      ctx.moveTo(16, y - 31);
+      ctx.lineTo(26, y);
+      ctx.lineTo(16, y + 31);
+      ctx.lineTo(6, y);
+      ctx.closePath();
+      ctx.stroke();
+      if (magic) ctx.fillRect(14, y - 12, 4, 24);
+      else blossom(ctx, 16, y, 8, trim);
+    }
+    if (['sakura', 'peach', 'maple', 'bamboo'].includes(style)) {
+      // Soft canopy silhouettes stop short of the central running lane.
+      for (let cluster = 0; cluster < 2; cluster++) {
+        const cy = 94 + cluster * 264 + rand() * 55;
+        ctx.fillStyle = '#26184612';
+        for (let i = 0; i < 28; i++) {
+          ctx.beginPath();
+          ctx.ellipse(33 + rand() * 116, cy + rand() * 94 - 47,
+            9 + rand() * 22, 3 + rand() * 9, -0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    for (let i = 0; i < 65; i++) {
+      const x = 38 + rand() ** 2 * 159, y = 20 + rand() * 472;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(style === 'neon' ? 0 : rand() * Math.PI);
+      const color = petals[i % petals.length];
+      ctx.fillStyle = color;
+      if (style === 'neon') {
+        ctx.fillStyle = i % 2 ? '#1cfaff55' : '#ff1dc455';
+        ctx.fillRect(-2, -17, 4, 34);
+      } else if (style === 'void' || style === 'snow' || style === 'cloud') {
+        ctx.fill(new Path2D('M0 -9 L2 -2 L6 0 L2 2 L0 9 L-2 2 L-6 0 L-2 -2Z'));
+      } else if (style === 'maple') {
+        ctx.fill(new Path2D('M0 10 L-1 3 L-9 4 L-5 0 L-10 -5 L-3 -3 L0 -11 L3 -3 L10 -5 L5 0 L9 4 L1 3Z'));
+      } else if (style === 'bamboo' || style === 'hell') {
+        ctx.fill(new Path2D('M-10 2 Q0 -5 12 -2 Q2 3 -10 2'));
+      } else if (i % 9 === 0) {
+        blossom(ctx, 0, 0, 9, color);
+      } else {
+        ctx.fill(new Path2D('M-6 0 Q0 -6 6 -2 L4 0 L6 2 Q0 6 -6 0'));
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }
-  ctx.globalAlpha = 1;
 
-  // Glowing center shrine guide markers
-  ctx.fillStyle = style === 'hell' ? 'rgba(255, 180, 60, 0.85)' : 'rgba(255, 250, 225, 0.72)';
-  for (let y = 16; y < 512; y += 96) {
-    roundRect(ctx, 251, y, 10, 44, 5);
-    ctx.fill();
+  // A different inlaid seal in each district.
+  const seals = {
+    sakura: '', peach: 'M0 -26 Q46 17 0 29 Q-46 17 0 -26 M0 27 Q14 7 0 -26',
+    bamboo: 'M-22 27 L16 -30 M-8 5 Q-40 0 -28 -20 Q-8 -13 -8 5 M3 -10 Q29 -20 32 -4 Q11 4 3 -10',
+    lotus: 'M0 22 Q-23 1 0 -25 Q23 1 0 22 M0 22 Q-29 23 -32 -9 Q-8 -7 0 22 Q29 23 32 -9 Q8 -7 0 22',
+    maple: 'M0 32 V15 L-28 9 L-19 2 L-30 -16 L-9 -8 L0 -33 L9 -8 L30 -16 L19 2 L28 9 L0 15',
+    snow: 'M0 -32 V32 M-28 -16 L28 16 M-28 16 L28 -16 M-10 -23 L0 -15 L10 -23 M-10 23 L0 15 L10 23',
+    cloud: 'M-32 12 H24 A10 10 0 1 0 16 -4 A17 17 0 0 0 -17 -4 A9 9 0 0 0 -32 12 M-7 23 H12',
+    neon: 'M-36 22 L0 -4 L36 22 M-36 0 L0 -26 L36 0',
+    void: 'M0 -36 L25 0 L0 36 L-25 0 Z M0 -17 L10 0 L0 17 L-10 0 Z',
+    hell: 'M-23 0 L-10 7 L0 -32 L10 7 L23 0 L0 32 Z',
+  };
+  ctx.translate(256, 256);
+  ctx.globalAlpha = magic ? 0.55 : 0.4;
+  ctx.strokeStyle = trim;
+  ctx.lineWidth = 3;
+  if (style !== 'neon') {
+    for (const r of [43, 49]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
+  if (style === 'sakura') blossom(ctx, 0, 0, 30, '#fff7dd');
+  else ctx.stroke(new Path2D(seals[style]));
+  ctx.restore();
 }
 
 export function createBiomeSkyTexture(cfg: LevelConfig): THREE.CanvasTexture {
@@ -410,62 +503,88 @@ function drawGateCanvas(
 ): void {
   ctx.clearRect(0, 0, w, h);
 
-  let top = positive ? 'rgba(14, 165, 233, 0.86)' : 'rgba(225, 29, 72, 0.86)';
-  let bot = positive ? 'rgba(59, 7, 100, 0.65)' : 'rgba(127, 29, 29, 0.65)';
-  let border = positive ? '#7dd3fc' : '#fda4af';
+  ctx.save();
+  const [light, ink, rim] = !positive ? ['#fc3258', '#580e2c', '#ffb3a0']
+    : special === 'weapon' ? ['#ffbb27', '#853317', '#fff3b4']
+    : special === 'rate' ? ['#a366fd', '#34217b', '#f4cbff']
+    : ['#10c9fa', '#113477', '#a0ffff'];
+  const gold = '#ffda81';
+  const panel = ctx.createLinearGradient(0, 50, 0, h);
+  panel.addColorStop(0, ink);
+  panel.addColorStop(0.56, light);
+  panel.addColorStop(1, ink);
+  ctx.fillStyle = panel;
+  ctx.fillRect(30, 44, 452, 224);
 
-  if (special === 'weapon') {
-    top = 'rgba(245, 158, 11, 0.9)';
-    bot = 'rgba(120, 53, 15, 0.72)';
-    border = '#fde68a';
-  } else if (special === 'rate' && positive) {
-    top = 'rgba(168, 85, 247, 0.88)';
-    bot = 'rgba(30, 58, 138, 0.68)';
-    border = '#e9d5ff';
+  // Seigaiha waves woven into the lower edge of the banner.
+  ctx.strokeStyle = rim;
+  ctx.globalAlpha = 0.45;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let row = 0; row < 3; row++) {
+    for (let x = row % 2 ? 64 : 96; x <= 448; x += 64) {
+      for (let r = 8; r <= 32; r += 8) {
+        const y = 227 + 20 * row;
+        ctx.moveTo(x - r, y);
+        ctx.arc(x, y, r, Math.PI, 2 * Math.PI);
+      }
+    }
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = rim;
+  ctx.fillRect(30, 262, 452, 6);
+  for (const x of [21, 461]) {
+    const post = ctx.createLinearGradient(x, 0, x + 30, 0);
+    post.addColorStop(0, '#201536');
+    post.addColorStop(0.35, rim);
+    post.addColorStop(0.5, light);
+    post.addColorStop(1, ink);
+    ctx.fillStyle = post;
+    ctx.fillRect(x, 36, 30, 239);
+    ctx.fillStyle = '#24162b';
+    ctx.fillRect(x - 6, 240, 42, 40);
+    ctx.fillStyle = gold;
+    for (const y of [59, 73, 236, 250]) ctx.fillRect(x - 5, y, 40, 7);
+    blossom(ctx, x + 15, 153, 16, gold);
   }
 
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, top);
-  grad.addColorStop(1, bot);
-
-  roundRect(ctx, 10, 10, w - 20, h - 20, 26);
-  ctx.fillStyle = grad;
-  ctx.fill();
-
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = border;
-  ctx.stroke();
-
-  // Inner arcane ring
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-  ctx.lineWidth = 4;
+  const eaves = new Path2D('M5 4 Q98 25 256 22 Q414 25 507 4 L488 50 Q256 74 24 50Z');
+  ctx.fillStyle = '#261d39';
+  ctx.fill(eaves);
+  ctx.strokeStyle = gold;
+  ctx.lineWidth = 6;
+  ctx.stroke(eaves);
+  ctx.strokeStyle = light;
   ctx.beginPath();
-  ctx.arc(w / 2, h / 2, 92, 0, Math.PI * 2);
+  ctx.moveTo(32, 34);
+  ctx.quadraticCurveTo(256, 57, 480, 34);
   ctx.stroke();
+  ctx.fillStyle = ink;
+  const crest = new Path2D('M256 3 L300 40 L256 77 L212 40Z');
+  ctx.fill(crest);
+  ctx.strokeStyle = gold;
+  ctx.stroke(crest);
+  blossom(ctx, 256, 40, 22, gold);
 
-  // Corner talisman accents
-  ctx.fillStyle = 'rgba(255,255,255,0.35)';
-  ctx.fillRect(28, 28, 26, 6);
-  ctx.fillRect(w - 54, 28, 26, 6);
-  ctx.fillRect(28, h - 34, 26, 6);
-  ctx.fillRect(w - 54, h - 34, 26, 6);
-
-  // Main label
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = ink;
+  roundRect(ctx, 87, 187, 338, 62, 24);
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = rim;
+  ctx.stroke();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = 'rgba(0,0,0,0.65)';
-  ctx.shadowBlur = 14;
-  ctx.font = '900 108px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif';
-  ctx.fillText(label, w / 2, sublabel ? h / 2 - 14 : h / 2);
-
-  if (sublabel) {
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = '#f1f5f9';
-    ctx.font = '800 34px -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif';
-    ctx.fillText(sublabel, w / 2, h - 54);
-  }
-  ctx.shadowBlur = 0;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = '#fffef3';
+  ctx.font = '900 113px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.strokeText(label, w / 2, 130, 374);
+  ctx.fillText(label, w / 2, 130, 374);
+  ctx.font = '900 47px "Segoe UI", "Microsoft YaHei", sans-serif';
+  ctx.fillText(sublabel, w / 2, 216, 308);
+  ctx.restore();
 }
 
 export function createLabelSprite(text: string, color = '#ffffff', bg = 'rgba(15, 23, 42, 0.72)'): THREE.Sprite {
