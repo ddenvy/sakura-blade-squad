@@ -705,6 +705,7 @@ window.addEventListener('keydown', unlockMenuAudio);
     './art/vfx_mage_talisman.png',
     './art/vfx_ninja_fan.png',
     './art/seals.webp',
+    './art/vfx_attacks.webp',
     './art/icon_skill_dash.png',
     './art/icon_skill_slash.png',
     './art/icon_skill_blackflash.png',

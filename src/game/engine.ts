@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { AttackEffects } from './attackEffects';
+import { FlightPath } from './attackTrails';
 import { OrbitBlades } from './orbitBlades';
 import { SoundEngine } from './audio';
 import { getLevelConfig, type LevelConfig } from './levels';
@@ -7,6 +9,7 @@ import {
   createDomainCircleTexture,
   createGateTexture,
   createLabelSprite,
+  createOrbTexture,
   createRiverTexture,
   createRoadTexture,
   createTerrainTexture,
@@ -76,6 +79,7 @@ interface EnemyEntity {
 }
 
 interface EnemyProjectile {
+  trail: FlightPath;
   x: number;
   z: number;
   vx: number;
@@ -86,6 +90,7 @@ interface EnemyProjectile {
 }
 
 interface SlashWaveEntity {
+  trail: FlightPath;
   x: number;
   z: number;
   vx: number;
@@ -97,7 +102,7 @@ interface SlashWaveEntity {
 }
 
 interface LightningBolt {
-  line: THREE.Line;
+  line: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   life: number;
   maxLife: number;
 }
@@ -114,7 +119,9 @@ interface BarrelEntity {
 }
 
 interface BulletEntity {
-  style: HeroId;
+  trail: FlightPath;
+  style: 'mage' | 'ninja';
+  spin: number;
   x: number;
   y: number;
   z: number;
@@ -128,7 +135,6 @@ interface BulletEntity {
   splashRadius: number;
   homing: boolean;
   life: number;
-  mesh: THREE.Mesh;
 }
 
 interface ParticleEntity {
@@ -328,8 +334,12 @@ export class CursedRushEngine {
   private mageOrbGeo = new THREE.PlaneGeometry(1.45, 1.45);
   private ninjaFanGeo = new THREE.PlaneGeometry(1.32, 1.32);
   private heroBulletMats: Record<HeroId, THREE.MeshBasicMaterial>;
-  private enemyOrbGeo = new THREE.SphereGeometry(0.45, 10, 10);
-  private slashArcGeo = new THREE.RingGeometry(1.1, 2.0, 20, 1, 0, Math.PI);
+  private shots: Record<'mage' | 'ninja', THREE.InstancedMesh>;
+  private enemyOrbGeo = new THREE.PlaneGeometry(1.55, 1.55);
+  private orbMaterials = [false, true].map(parried => new THREE.MeshBasicMaterial({
+    map: createOrbTexture(parried), transparent: true, depthWrite: false, toneMapped: false,
+  }));
+  private attackFx: AttackEffects;
   private particleGeo = new THREE.OctahedronGeometry(0.18, 0);
   private ringGeo = new THREE.RingGeometry(0.7, 1.0, 28);
   private shadowGeo = new THREE.CircleGeometry(0.58, 14);
@@ -448,9 +458,13 @@ export class CursedRushEngine {
     this.rimLight.position.set(0, 4.5, PLAYER_Z - 1);
     this.scene.add(this.rimLight);
 
+    this.attackFx = new AttackEffects(this.loadArtTexture('./art/vfx_attacks.webp'));
+    this.scene.add(this.attackFx);
     this.katanaWaveGeo.rotateX(-Math.PI / 2);
-    this.mageOrbGeo.rotateX(-Math.PI / 2.6);
-    this.ninjaFanGeo.rotateX(-Math.PI / 2.2);
+    // Orient the painted flame tail behind the shot and spin fans in their own plane.
+    this.mageOrbGeo.rotateZ(Math.PI);
+    this.mageOrbGeo.translate(0, -0.27, 0);
+
     const katanaSpinTex = this.loadArtTexture('./art/vfx_katana_spin.png');
     const mageTalismanTex = this.loadArtTexture('./art/vfx_mage_talisman.png');
     const ninjaFanTex = this.loadArtTexture('./art/vfx_ninja_fan.png');
@@ -476,6 +490,22 @@ export class CursedRushEngine {
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
+    };
+
+    const shotBatch = (geo: THREE.PlaneGeometry, material: THREE.MeshBasicMaterial) => {
+      material.side = THREE.FrontSide;
+      material.toneMapped = false;
+      const batch = new THREE.InstancedMesh(geo, material, 256);
+      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      batch.frustumCulled = false;
+      batch.renderOrder = 3;
+      batch.count = 0;
+      this.scene.add(batch);
+      return batch;
+    };
+    this.shots = {
+      mage: shotBatch(this.mageOrbGeo, this.heroBulletMats.mage),
+      ninja: shotBatch(this.ninjaFanGeo, this.heroBulletMats.ninja),
     };
 
     this.roadTex = createRoadTexture(this.levelCfg);
@@ -517,6 +547,7 @@ export class CursedRushEngine {
     this.maxSquadHp = this.squadCount * HP_PER_HERO;
     this.squadHp = this.maxSquadHp;
     this.squadBadge = createLabelSprite(`♥ ${this.squadHp}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
+    this.squadBadge.renderOrder = 8;
     this.squadBadge.position.set(0, 2.9, PLAYER_Z);
     this.scene.add(this.squadRoot, this.squadBadge);
 
@@ -605,7 +636,7 @@ export class CursedRushEngine {
     const beamMat = new THREE.MeshBasicMaterial({
       color: '#d946ef',
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.24,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -613,10 +644,9 @@ export class CursedRushEngine {
     this.domainBeamMesh = new THREE.Mesh(beamGeo, beamMat);
     this.domainBeamMesh.position.set(0, 1.45, -36);
 
-    this.hollowOrbMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(2.1, 18, 18),
-      new THREE.MeshBasicMaterial({ color: '#c084fc', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
-    );
+    this.hollowOrbMesh = this.attackFx.make('void');
+    this.hollowOrbMesh.rotation.x = -0.6;
+    this.hollowOrbMesh.scale.setScalar(5);
     this.hollowOrbMesh.position.set(0, 2.0, 2);
 
     const domeGeo = new THREE.SphereGeometry(30, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -624,7 +654,7 @@ export class CursedRushEngine {
       color: '#a855f7',
       wireframe: true,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.09,
     });
     this.domainDomeMesh = new THREE.Mesh(domeGeo, domeMat);
     this.domainDomeMesh.position.set(0, -1, 0);
@@ -1063,7 +1093,9 @@ export class CursedRushEngine {
     this.phase = 'playing';
 
     // Clear enemy projectiles & knock back/blast nearby enemies!
-    for (const o of this.enemyOrbs) this.scene.remove(o.mesh);
+    for (const o of this.enemyOrbs) {
+      this.scene.remove(o.mesh);
+    }
     this.enemyOrbs = [];
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const en = this.enemies[i];
@@ -1145,7 +1177,7 @@ export class CursedRushEngine {
       this.screenShake = Math.max(this.screenShake, 0.55);
       this.hitstopTimer = 0.04;
       this.cb.onToast(t.dashToast);
-      this.spawnRing(this.playerX, 0.4, PLAYER_Z - 1.5, '#38bdf8', 9.5);
+      this.attackFx.burst('dash', this.playerX, 1.5, PLAYER_Z - 2, 11.5, 0.56, 12);
       this.spawnSparks(this.playerX, 1.4, PLAYER_Z - 2.0, '#38bdf8', 22);
 
       // Parry all enemy projectiles within range!
@@ -1153,10 +1185,11 @@ export class CursedRushEngine {
       for (const orb of this.enemyOrbs) {
         if (!orb.parried && orb.z > PLAYER_Z - 13 && orb.z < PLAYER_Z + 3) {
           orb.parried = true;
+          orb.trail = new FlightPath(orb.x, orb.z);
+          this.attackFx.burst('dash', orb.x, 1.2, orb.z, 3.3);
           orb.vz = -42;
           orb.vx = -orb.vx * 0.5;
-          (orb.mesh.material as THREE.MeshBasicMaterial).color.set('#38bdf8');
-          this.spawnRing(orb.x, 1.0, orb.z, '#7dd3fc', 3.0);
+          orb.mesh.material = this.orbMaterials[1];
           parriedCount++;
         }
       }
@@ -1182,19 +1215,14 @@ export class CursedRushEngine {
       const slashChampMult = this.save.selectedHero === 'katana' ? 1.25 : 1.0;
       const angles = [-0.28, 0, 0.28];
       for (const ang of angles) {
-        const mat = new THREE.MeshBasicMaterial({
-          color: '#fb7185',
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.95,
-        });
-        const mesh = new THREE.Mesh(this.slashArcGeo, mat);
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.rotation.z = ang;
-        mesh.position.set(this.playerX, 1.0, PLAYER_Z - 1.5);
+        const mesh = this.attackFx.make('slash');
+        mesh.rotation.set(-0.48, 0, -ang * 2.1);
+        mesh.scale.set(5.5, 4.2, 1);
+        mesh.position.set(this.playerX, 1.85, PLAYER_Z - 1.5);
         this.scene.add(mesh);
 
         this.slashWaves.push({
+          trail: new FlightPath(this.playerX, PLAYER_Z - 1.5),
           x: this.playerX,
           z: PLAYER_Z - 1.5,
           vx: Math.sin(ang) * 14,
@@ -1211,8 +1239,8 @@ export class CursedRushEngine {
       this.screenShake = 1.0;
       this.hitstopTimer = 0.11;
       this.cb.onToast(t.blackFlashToast);
+      this.attackFx.burst('flash', this.playerX, 1.6, PLAYER_Z - 2, 7, 0.32);
       this.domainCharge = Math.min(100, this.domainCharge + 22);
-      this.spawnRing(this.playerX, 0.35, PLAYER_Z - 2, '#f43f5e', 12);
 
       // Strike up to 8 closest/most dangerous enemies with 3D jagged lightning bolts!
       const targets = [...this.enemies]
@@ -1232,7 +1260,7 @@ export class CursedRushEngine {
           new THREE.Vector3(target.x, 0.5, target.z),
           '#18181b'
         );
-        this.spawnRing(target.x, 0.25, target.z, '#f43f5e', 3.6);
+        this.attackFx.burst('flash', target.x, target.isBoss ? 2.8 : 1.1, target.z, target.isBoss ? 9 : 4.6, 0.38);
         const bfDmg = target.isBoss ? 240 * power : 185 * power;
         this.damageEnemy(target, idx, bfDmg, '#fb7185');
       }
@@ -1253,9 +1281,37 @@ export class CursedRushEngine {
       }
       pts.push(p);
     }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 });
-    const line = new THREE.Line(geo, mat);
+    // Tapered ink stroke with a bright rim. Unlike WebGL lines this has a
+    // readable width even on a high-DPI phone.
+    const vertices: number[] = [], colors: number[] = [], indices: number[] = [];
+    const dark = color === '#18181b';
+    const edge = new THREE.Color(dark ? '#ff163d' : color);
+    const core = new THREE.Color(dark ? '#14051b' : '#fff7e2');
+    const side = new THREE.Vector3();
+    for (let i = 0; i <= segs; i++) {
+      side.subVectors(pts[Math.min(i + 1, segs)], pts[Math.max(0, i - 1)])
+        .cross(this.camera.position.clone().sub(pts[i])).normalize()
+        .multiplyScalar((dark ? 0.26 : 0.15) * (i === 0 || i === segs ? 0 : 1 - 0.5 * i / segs));
+      for (const offset of [-1, -0.48, 0.48, 1]) {
+        const p = pts[i].clone().addScaledVector(side, offset);
+        vertices.push(p.x, p.y, p.z);
+        const tint = Math.abs(offset) === 1 ? edge : core;
+        colors.push(tint.r, tint.g, tint.b);
+      }
+      if (i > 0) for (let k = i * 4; k < i * 4 + 3; k++) {
+        indices.push(k - 4, k - 3, k, k, k - 3, k + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    const mat = new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+    });
+    mat.forceSinglePass = true;
+    const line = new THREE.Mesh(geo, mat);
+    line.renderOrder = 3;
     this.scene.add(line);
     this.bolts.push({ line, life: 0.28, maxLife: 0.28 });
   }
@@ -1269,6 +1325,7 @@ export class CursedRushEngine {
     this.hitstopTimer = 0.08;
     this.sound.playDomain();
     this.domainGroup.visible = true;
+    this.attackFx.burst('void', this.playerX, 1.4, PLAYER_Z - 4, 11, 0.6);
     this.hollowOrbMesh.position.set(this.playerX, 2.0, PLAYER_Z - 3);
     this.cb.onToast(I18N[this.save.lang].domainToast);
     this.spawnRing(0, 0.25, PLAYER_Z - 2, '#d946ef', 13);
@@ -1348,6 +1405,7 @@ export class CursedRushEngine {
   }
 
   private clearDynamicEntities(): void {
+    this.attackFx.reset();
     for (const g of this.gates) {
       g.panelTex.dispose();
       g.panelMat.dispose();
@@ -1363,15 +1421,24 @@ export class CursedRushEngine {
       this.hordeInsts[k].count = 0;
     }
     this.minionShadowInst.count = 0;
-    for (const o of this.enemyOrbs) this.scene.remove(o.mesh);
+    for (const o of this.enemyOrbs) {
+      this.scene.remove(o.mesh);
+    }
     this.enemyOrbs = [];
-    for (const s of this.slashWaves) this.scene.remove(s.mesh);
+    for (const s of this.slashWaves) {
+      (s.mesh.material as THREE.Material).dispose();
+      this.scene.remove(s.mesh);
+    }
     this.slashWaves = [];
-    for (const b of this.bolts) this.scene.remove(b.line);
+    for (const b of this.bolts) {
+      b.line.material.dispose();
+      b.line.geometry.dispose();
+      this.scene.remove(b.line);
+    }
     this.bolts = [];
     for (const b of this.barrels) this.scene.remove(b.group);
     this.barrels = [];
-    for (const bl of this.bullets) this.scene.remove(bl.mesh);
+    this.shots.mage.count = this.shots.ninja.count = 0;
     this.bullets = [];
     for (const p of this.particles) this.scene.remove(p.mesh);
     this.particles = [];
@@ -1404,6 +1471,21 @@ export class CursedRushEngine {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    this.attackFx.dispose();
+    for (const mat of this.orbMaterials) {
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.enemyOrbGeo.dispose();
+    for (const batch of Object.values(this.shots)) {
+      batch.geometry.dispose();
+      batch.dispose();
+    }
+    for (const mat of Object.values(this.heroBulletMats)) {
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    (this.hollowOrbMesh.material as THREE.Material).dispose();
     this.orbitBlades.geometry.dispose();
     this.orbitBlades.material.dispose();
     this.orbitBlades.dispose();
@@ -1489,6 +1571,7 @@ export class CursedRushEngine {
   private stepSimulation(dt: number): void {
     const lang: Lang = this.save.lang;
     this.elapsed += dt;
+    this.attackFx.tick(dt);
     if (this.castPulse > 0) this.castPulse = Math.max(0, this.castPulse - dt * 6);
     if (this.dashLunge > 0) this.dashLunge = Math.max(0, this.dashLunge - dt * 5);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -1542,7 +1625,8 @@ export class CursedRushEngine {
       this.hollowOrbMesh.position.x = this.playerX;
       this.hollowOrbMesh.position.z -= dt * 13;
       if (this.hollowOrbMesh.position.z < -48) this.hollowOrbMesh.position.z = PLAYER_Z - 3;
-      this.hollowOrbMesh.scale.setScalar(1 + Math.sin(this.animTime * 16) * 0.15);
+      this.hollowOrbMesh.rotation.z -= dt * 3.8;
+      this.hollowOrbMesh.scale.setScalar(5.4 + Math.sin(this.animTime * 13) * 0.36);
 
       this.fog.color.set('#3b1764');
       this.ambientLight.color.set('#e9d5ff');
@@ -1609,6 +1693,7 @@ export class CursedRushEngine {
     this.updateBullets(dt);
     this.updateSlashWaves(dt);
     this.updateEnemyOrbs(dt);
+    this.attackFx.trails.finish();
     this.updateBolts(dt);
     this.updateGates(dt, speedMult);
     this.updateBarrels(dt, speedMult);
@@ -1716,14 +1801,14 @@ export class CursedRushEngine {
 
       if (heroId === 'katana') {
         const meleeRadius = this.meleeRadius;
-        let hitSomething = false;
+        let contact: { x: number; z: number } | undefined;
 
         // The orbit is visual only. Deal one area hit per volley.
         for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
           const en = this.enemies[ei];
           const dist = Math.hypot(en.x - bx, en.z - (PLAYER_Z + oz));
           if (dist < meleeRadius + en.radius) {
-            hitSomething = true;
+            contact ??= en;
             if (!en.isBoss) en.z -= 0.25;
             this.damageEnemy(en, ei, heroDmg, '#38bdf8');
           }
@@ -1733,7 +1818,7 @@ export class CursedRushEngine {
         for (let bi = this.barrels.length - 1; bi >= 0; bi--) {
           const br = this.barrels[bi];
           if (Math.hypot(br.x - bx, br.z - (PLAYER_Z + oz)) < meleeRadius + 1.1) {
-            hitSomething = true;
+            contact ??= br;
             br.hp -= heroDmg * 1.25;
             br.hitFlash = 0.1;
             if (br.hp <= 0) this.explodeBarrel(br, bi);
@@ -1742,22 +1827,21 @@ export class CursedRushEngine {
         }
         for (const g of this.gates) {
           if (!g.used && Math.abs(g.z - (PLAYER_Z + oz)) < meleeRadius + 0.6 && Math.abs(g.x - bx) < g.width * 0.6) {
-            hitSomething = true;
+            contact ??= g;
             this.hitGate(g, heroDmg);
           }
         }
 
-        if (hitSomething) {
+        if (contact) {
           this.bladeHitTime = 0.42;
-          this.spawnRing(bx, 0.35, PLAYER_Z + oz, '#38bdf8', meleeRadius * 0.95);
+          this.attackFx.burst('cut', contact.x, 1.2, contact.z, 3.6, 0.17);
         }
       } else if (heroId === 'mage') {
         // LONG-RANGE HOMING GOLDEN TALISMAN ORB with AoE explosion!
-        const mesh = new THREE.Mesh(this.mageOrbGeo, this.heroBulletMats.mage);
-        mesh.position.set(bx, 1.2, bz);
-        this.scene.add(mesh);
         this.bullets.push({
           style: 'mage',
+          spin: 0,
+          trail: new FlightPath(bx, bz),
           x: bx,
           y: 1.2,
           z: bz,
@@ -1771,18 +1855,15 @@ export class CursedRushEngine {
           splashRadius: 2.8 + this.weaponTier * 0.5,
           homing: true,
           life: 1.9,
-          mesh,
         });
       } else {
         // KUNOICHI 3-BLADE FAN SPREAD VOLLEY!
         const fanAngles = [-0.24, 0, 0.24];
         for (const ang of fanAngles) {
-          const mesh = new THREE.Mesh(this.ninjaFanGeo, this.heroBulletMats.ninja);
-          mesh.position.set(bx, 1.12, bz);
-          mesh.rotation.y = -ang;
-          this.scene.add(mesh);
           this.bullets.push({
             style: 'ninja',
+            spin: -ang,
+            trail: new FlightPath(bx, bz),
             x: bx,
             y: 1.12,
             z: bz,
@@ -1796,7 +1877,6 @@ export class CursedRushEngine {
             splashRadius: 0,
             homing: false,
             life: 1.35,
-            mesh,
           });
         }
       }
@@ -1809,8 +1889,12 @@ export class CursedRushEngine {
       s.life -= dt;
       s.x += s.vx * dt;
       s.z += s.vz * dt;
-      s.mesh.position.set(s.x, 1.0, s.z);
-      s.mesh.scale.setScalar(1 + (1.4 - s.life) * 0.65);
+      s.mesh.position.set(s.x, 1.85, s.z);
+      const reach = 1 + Math.min(0.3, (1.4 - s.life) * 0.45);
+      s.mesh.scale.set(5.5 * reach, 4.2 * reach, 1);
+      (s.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, s.life * 4);
+      s.trail.push(s.x, s.z);
+      this.attackFx.trails.draw(s.trail, 0.94, 'slash', 0.9, 6);
 
       for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
         const en = this.enemies[ei];
@@ -1828,11 +1912,12 @@ export class CursedRushEngine {
   }
 
   private spawnEnemyOrb(x: number, z: number, vx: number, vz: number): void {
-    const mat = new THREE.MeshBasicMaterial({ color: '#e11d48' });
-    const mesh = new THREE.Mesh(this.enemyOrbGeo, mat);
+    const mesh = new THREE.Mesh(this.enemyOrbGeo, this.orbMaterials[0]);
     mesh.position.set(x, 1.2, z);
     this.scene.add(mesh);
-    this.enemyOrbs.push({ x, z, vx, vz, life: 4.5, parried: false, mesh });
+    mesh.rotation.x = -0.56;
+    mesh.renderOrder = 5;
+    this.enemyOrbs.push({ trail: new FlightPath(x, z), x, z, vx, vz, life: 4.5, parried: false, mesh });
   }
 
   private updateEnemyOrbs(dt: number): void {
@@ -1842,7 +1927,10 @@ export class CursedRushEngine {
       orb.x += orb.vx * dt;
       orb.z += orb.vz * dt;
       orb.mesh.position.set(orb.x, 1.2 + Math.sin(this.animTime * 12 + i) * 0.15, orb.z);
-      orb.mesh.scale.setScalar(1 + Math.sin(this.animTime * 18) * 0.15);
+      orb.mesh.rotation.z += dt * 5;
+      orb.mesh.scale.setScalar(1 + Math.sin(this.animTime * 18) * 0.12);
+      orb.trail.push(orb.x, orb.z);
+      this.attackFx.trails.draw(orb.trail, orb.mesh.position.y, orb.parried ? 'parry' : 'enemy', 0.58, 3.6);
 
       let dead = orb.life <= 0 || orb.z > 20 || orb.z < -62;
 
@@ -1851,7 +1939,7 @@ export class CursedRushEngine {
         for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
           const en = this.enemies[ei];
           if (Math.hypot(en.x - orb.x, en.z - orb.z) < 1.6 + en.radius) {
-            this.spawnRing(orb.x, 0.3, orb.z, '#38bdf8', 4.5);
+            this.attackFx.burst('cut', orb.x, 1.1, orb.z, 4.5);
             this.damageEnemy(en, ei, 140 * this.damageMult, '#38bdf8');
             dead = true;
             break;
@@ -1866,7 +1954,6 @@ export class CursedRushEngine {
       }
 
       if (dead) {
-        (orb.mesh.material as THREE.MeshBasicMaterial).dispose();
         this.scene.remove(orb.mesh);
         this.enemyOrbs.splice(i, 1);
       }
@@ -1877,10 +1964,10 @@ export class CursedRushEngine {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
       b.life -= dt;
-      (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / b.maxLife);
+      b.line.material.opacity = Math.max(0, b.life / b.maxLife);
       if (b.life <= 0) {
         b.line.geometry.dispose();
-        (b.line.material as THREE.LineBasicMaterial).dispose();
+        b.line.material.dispose();
         this.scene.remove(b.line);
         this.bolts.splice(i, 1);
       }
@@ -1888,6 +1975,8 @@ export class CursedRushEngine {
   }
 
   private updateBullets(dt: number): void {
+    this.shots.mage.count = this.shots.ninja.count = 0;
+    const density = this.squadCount > 3 ? 0.82 : 1;
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const bl = this.bullets[i];
       bl.life -= dt;
@@ -1912,15 +2001,17 @@ export class CursedRushEngine {
 
       bl.x += bl.vx * dt;
       bl.z += bl.vz * dt;
-      bl.mesh.position.set(bl.x, bl.y, bl.z);
-      if (bl.style === 'ninja') bl.mesh.rotation.y += dt * 18;
-      else if (bl.style === 'mage') bl.mesh.scale.setScalar(1 + Math.sin(this.animTime * 16) * 0.12);
+      const magic = bl.style === 'mage';
+      bl.trail.push(bl.x, bl.z);
+      this.attackFx.trails.draw(bl.trail, bl.y - 0.05, bl.style,
+        (magic ? 0.68 : 0.43) * density, (magic ? 5.2 : 3.8) * density);
 
       let consumed = bl.life <= 0 || bl.z < -68;
 
       if (!consumed) {
         for (const g of this.gates) {
           if (!g.used && Math.abs(bl.z - g.z) < 0.95 && Math.abs(bl.x - g.x) < g.width * 0.48) {
+            this.attackFx.burst(bl.style, bl.x, bl.y, bl.z + 0.3, 1.55, 0.15);
             this.hitGate(g, bl.damage);
             consumed = true;
             break;
@@ -1932,6 +2023,7 @@ export class CursedRushEngine {
         for (let bi = this.barrels.length - 1; bi >= 0; bi--) {
           const br = this.barrels[bi];
           if (Math.abs(bl.z - br.z) < 1.15 && Math.abs(bl.x - br.x) < 1.2) {
+            this.attackFx.burst(bl.style, br.x, 1.15, br.z, 2.35);
             br.hp -= bl.damage;
             br.hitFlash = 0.1;
             this.spawnSparks(br.x, 1.1, br.z, br.kind === 'ice' ? '#38bdf8' : br.kind === 'relic' ? '#fbbf24' : '#d946ef', 2);
@@ -1954,12 +2046,12 @@ export class CursedRushEngine {
           const rr = bl.radius + en.radius;
           if (dx * dx + dz * dz < rr * rr) {
             this.shotCounter++;
-            const sparkCol = bl.style === 'katana' ? '#38bdf8' : bl.style === 'mage' ? '#fde047' : '#e879f9';
+            const sparkCol = magic ? '#fde047' : '#e879f9';
+            this.attackFx.burst(bl.style, bl.x, bl.y, bl.z, magic ? bl.splashRadius * 1.68 : 2.75);
             this.damageEnemy(en, ei, bl.damage, sparkCol);
 
             // Miko Mage AoE splash explosion!
             if (bl.splashRadius > 0) {
-              this.spawnRing(bl.x, 0.22, bl.z, '#fbbf24', bl.splashRadius);
               for (let j = this.enemies.length - 1; j >= 0; j--) {
                 const other = this.enemies[j];
                 if (other !== en && Math.hypot(other.x - bl.x, other.z - bl.z) < bl.splashRadius) {
@@ -2009,10 +2101,22 @@ export class CursedRushEngine {
       }
 
       if (consumed) {
-        this.scene.remove(bl.mesh);
         this.bullets.splice(i, 1);
+        continue;
       }
+
+      const batch = this.shots[bl.style];
+      if (batch.count >= batch.instanceMatrix.count) continue;
+      this.dummy.position.set(bl.x, bl.y, bl.z);
+      bl.spin = magic ? -Math.atan2(bl.vx, -bl.vz) : bl.spin + dt * 12;
+      this.dummy.rotation.set(-0.62, 0, bl.spin);
+      if (magic) this.dummy.scale.set(1.14, 1.64, 1).multiplyScalar(density * (1 + Math.sin(bl.life * 18) * 0.09));
+      else this.dummy.scale.setScalar(1.14 * density);
+      this.dummy.updateMatrix();
+      batch.setMatrixAt(batch.count++, this.dummy.matrix);
     }
+    this.shots.mage.instanceMatrix.needsUpdate = true;
+    this.shots.ninja.instanceMatrix.needsUpdate = true;
   }
 
   private findNearestEnemy(x: number, z: number, exclude: EnemyEntity): EnemyEntity | null {

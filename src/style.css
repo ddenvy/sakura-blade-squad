@@ -225,6 +225,7 @@ button:focus-visible { outline: 3px solid #ffba47; outline-offset: 2px; }
   border-radius: 999px;
   background: var(--lacquer);
   border: 1px solid var(--gold);
+  width: max-content;
   max-width: 94vw;
   text-align: center;
   color: #f5f3ff;
@@ -297,21 +298,32 @@ button:focus-visible { outline: 3px solid #ffba47; outline-offset: 2px; }
   transition: opacity 0.16s ease-out;
 }
 
+.fx-flash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-conic-gradient(from 7deg at 50% 54%,
+    transparent 0deg 3deg, #fff9 3.2deg 3.55deg, transparent 3.8deg 5deg,
+    #fff5 5.2deg 5.3deg, transparent 5.5deg 12deg, #fff8 12.3deg 13deg, transparent 13.2deg 17deg);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 54%, transparent 49%, black 87%);
+  mask-image: radial-gradient(ellipse at 50% 54%, transparent 49%, black 87%);
+}
+
 .fx-flash.blackflash {
   opacity: 1;
-  background: radial-gradient(circle, rgba(255, 40, 80, 0.35), rgba(0, 0, 0, 0.85));
+  background: radial-gradient(ellipse, rgba(255, 40, 80, 0.09), rgba(26, 0, 21, 0.78));
   transition: none;
 }
 
 .fx-flash.slash {
   opacity: 1;
-  background: radial-gradient(circle, rgba(251, 113, 133, 0.35), rgba(15, 23, 42, 0.12));
+  background: radial-gradient(ellipse, transparent 28%, rgba(231, 12, 68, 0.48));
   transition: none;
 }
 
 .fx-flash.dash {
   opacity: 1;
-  background: radial-gradient(circle, rgba(56, 189, 248, 0.38), rgba(15, 23, 42, 0.08));
+  background: radial-gradient(ellipse, transparent 28%, rgba(56, 189, 248, 0.55));
   transition: none;
 }
 
@@ -1470,4 +1482,8 @@ button small::before {
   .heroes-panel > button, #overlay-dojo .panel-card > button { font-size: 13px; height: 42px; margin: 0; }
   .hero-card, .dojo-item { scroll-snap-align: start; }
   .heroes-list, .dojo-list { scroll-snap-type: y proximity; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-flash { display: none; }
 }

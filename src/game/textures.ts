@@ -701,3 +701,69 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
+
+// Two fine sword cuts with a white-hot intersection and scattered steel sparks.
+export function createCutTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.translate(128, 128);
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 92);
+  glow.addColorStop(0, '#fff');
+  glow.addColorStop(0.23, '#93faffdb');
+  glow.addColorStop(1, '#168eff00');
+  ctx.fillStyle = glow;
+  ctx.fillRect(-92, -92, 184, 184);
+  function glint(angle: number, start: number, end: number, width: number) {
+    ctx.save();
+    ctx.rotate(angle);
+    ctx.translate((start + end) / 2, 0);
+    for (const color of ['#1072d9', '#57f7ff', '#fff']) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo((start - end) / 2, 0);
+      ctx.lineTo(0, -width);
+      ctx.lineTo((end - start) / 2, 0);
+      ctx.lineTo(0, width);
+      ctx.fill();
+      width *= 0.57;
+    }
+    ctx.restore();
+  }
+  glint(-0.63, -146, 146, 10);
+  glint(0.85, -87, 99, 7);
+  for (let i = 0; i < 9; i++) glint(i * 2.4, 18 + i * 3, 62 + (i * 23) % 59, 3.5);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// Preserve a white core in both the hostile and reflected projectiles.
+export function createOrbTexture(parried: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.translate(64, 64);
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 64);
+  glow.addColorStop(0, '#ffffff');
+  glow.addColorStop(0.15, parried ? '#c6ffff' : '#fff6c8');
+  glow.addColorStop(0.32, parried ? '#31ecff' : '#ff3046');
+  glow.addColorStop(0.49, parried ? '#0082f4' : '#d60037');
+  glow.addColorStop(0.56, '#240c37');
+  glow.addColorStop(0.65, parried ? '#58d4ff' : '#ff174e');
+  glow.addColorStop(1, parried ? '#208cff00' : '#ff003f00');
+  ctx.fillStyle = glow;
+  ctx.fillRect(-64, -64, 128, 128);
+  ctx.strokeStyle = parried ? '#d4ffff' : '#ffccc2';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 3; i++) {
+    ctx.rotate(2 * Math.PI / 3);
+    ctx.beginPath();
+    ctx.arc(0, 0, 47, 0, 1.5);
+    ctx.lineTo(0, 58);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
