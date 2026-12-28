@@ -229,6 +229,10 @@ export class CursedRushEngine {
 
   private texLoader = new THREE.TextureLoader();
   private allyTextures: THREE.Texture[] = [];
+  private allySheetFrames = 12;
+  private allySheetCols = 4;
+  private allySheetRows = 3;
+  private hordeAnimUniform = { value: 0 };
   private hordeTextures: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.Texture>;
   private eliteTex: THREE.Texture;
   private bossTexCache = new Map<string, THREE.Texture>();
@@ -379,9 +383,9 @@ export class CursedRushEngine {
     this.updateCameraProjection(w, h);
 
     this.allyTextures = [
-      this.loadArtTexture('./art/ally_katana.png'),
-      this.loadArtTexture('./art/ally_mage.png'),
-      this.loadArtTexture('./art/ally_ninja.png'),
+      this.loadSpriteSheetTexture('./art/sheet_katana.png', this.allySheetCols, this.allySheetRows),
+      this.loadSpriteSheetTexture('./art/sheet_mage.png', this.allySheetCols, this.allySheetRows),
+      this.loadSpriteSheetTexture('./art/sheet_ninja.png', this.allySheetCols, this.allySheetRows),
     ];
     this.hordeTextures = {
       blade: this.loadArtTexture('./art/enemy_blade.png'),
@@ -440,13 +444,13 @@ export class CursedRushEngine {
     this.buildFallingPetals();
     this.applyBiome(this.save.stage);
 
-    // 3 Different Anime Girl Fighter InstancedMeshes (max 5 heroes total, cleanly spaced!)
-    const spriteGeo = new THREE.PlaneGeometry(2.15, 1.9);
+    // 3 Different Anime Heroine Animated Sprite-Sheet InstancedMeshes (12-frame running cycle!)
+    const spriteGeo = new THREE.PlaneGeometry(2.1, 2.38);
     for (const tex of this.allyTextures) {
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        alphaTest: 0.3,
+        alphaTest: 0.25,
         side: THREE.DoubleSide,
       });
       const inst = new THREE.InstancedMesh(spriteGeo, mat, MAX_HEROES);
@@ -483,15 +487,44 @@ export class CursedRushEngine {
     }
     this.scene.add(this.katanaVortexGroup);
 
-    // 4 Horde Minion InstancedMeshes (Blade, Fast Zigzag Runner, Heavy Shield Tank, Chain-Exploding Bomber!)
+    // 4 Horde Minion InstancedMeshes with live GPU leg-stride & hair-wind vertex animation!
     const makeHordeInst = (tex: THREE.Texture, w: number, h: number) => {
-      const geo = new THREE.PlaneGeometry(w, h);
+      const geo = new THREE.PlaneGeometry(w, h, 5, 7);
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
         alphaTest: 0.25,
         side: THREE.DoubleSide,
       });
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uAnimTime = this.hordeAnimUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            '#include <common>\nuniform float uAnimTime;'
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            #ifdef USE_INSTANCING
+              float instPhase = instanceMatrix[3].x * 1.9 + instanceMatrix[3].z * 0.7;
+            #else
+              float instPhase = 0.0;
+            #endif
+            float uvh = clamp(uv.y, 0.0, 1.0);
+            float legZone = 1.0 - smoothstep(0.0, 0.42, uvh);
+            float legSide = (uv.x - 0.5) * 2.0;
+            // Scissors leg stride animation at bottom of sprite
+            transformed.y += sin(uAnimTime * 15.0 + instPhase + legSide * 2.4) * 0.095 * legZone;
+            transformed.x += sin(uAnimTime * 15.0 + instPhase) * 0.075 * legZone;
+            // Hair, cloak & weapon flutter in upper/outer regions
+            float upperWave = smoothstep(0.35, 0.95, uvh) * (0.35 + abs(legSide) * 0.65);
+            transformed.x += sin(uAnimTime * 9.5 + instPhase + uvh * 5.0) * 0.07 * upperWave;
+            // Subtle torso breathing / battle posture lean
+            float mid = sin(uvh * 3.14159);
+            transformed.x *= 1.0 + sin(uAnimTime * 7.5 + instPhase) * 0.03 * mid;`
+          );
+      };
       const inst = new THREE.InstancedMesh(geo, mat, MAX_HORDE_MINIONS);
       inst.count = 0;
       this.scene.add(inst);
@@ -586,6 +619,18 @@ export class CursedRushEngine {
     const tex = this.texLoader.load(url);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  }
+
+  private loadSpriteSheetTexture(url: string, cols: number, rows: number): THREE.Texture {
+    const tex = this.texLoader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.repeat.set(1 / cols, 1 / rows);
+    tex.offset.set(0, (rows - 1) / rows);
+    tex.minFilter = THREE.LinearFilter;
     tex.magFilter = THREE.LinearFilter;
     return tex;
   }
@@ -1324,6 +1369,7 @@ export class CursedRushEngine {
     this.lastFrame = now;
     const dt = Math.min(rawDt, 0.05);
     this.animTime += dt;
+    this.hordeAnimUniform.value = this.animTime;
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
@@ -2649,8 +2695,20 @@ export class CursedRushEngine {
   }
 
   private updateSquadInstances(t: number): void {
+    // Advance 12-frame running sprite-sheet animation for each heroine class (faster as stage speed climbs!)
+    const fps = this.phase === 'playing' ? 14 * this.levelCfg.speedMult : 7;
+    for (let c = 0; c < this.allyTextures.length; c++) {
+      const frame = Math.floor(t * fps + c * 4) % this.allySheetFrames;
+      const col = frame % this.allySheetCols;
+      const row = Math.floor(frame / this.allySheetCols);
+      this.allyTextures[c].offset.set(
+        col / this.allySheetCols,
+        (this.allySheetRows - 1 - row) / this.allySheetRows
+      );
+    }
+
     const visible = Math.min(MAX_HEROES, Math.max(0, this.squadCount));
-    const heroScale = visible <= 2 ? 1.32 : 1.18;
+    const heroScale = visible <= 2 ? 1.28 : 1.15;
     const strafeTilt = THREE.MathUtils.clamp(-this.strafeVel * 0.028, -0.28, 0.28);
     const strafeYaw = THREE.MathUtils.clamp(-this.strafeVel * 0.048, -0.46, 0.46);
     const recoil = this.castPulse * 0.09;
@@ -2676,7 +2734,7 @@ export class CursedRushEngine {
       const memberId = this.getMemberHeroId(i);
       const isSpinningKatana = memberId === 'katana' && this.phase === 'playing' && this.katanaSpinActive > 0;
 
-      this.dummy.position.set(wx, 0.94 * heroScale + hop * 0.24, wz);
+      this.dummy.position.set(wx, 1.15 * heroScale + hop * 0.14, wz);
       this.dummy.rotation.set(
         skillPitch,
         isSpinningKatana ? this.katanaSpinAngle + i : strafeYaw + idleLookY,
