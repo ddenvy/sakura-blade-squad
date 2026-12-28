@@ -54,10 +54,10 @@ export const HERO_DEFS: HeroDef[] = [
     previewVideo: './video/hero_katana.mp4',
     accent: '#38bdf8',
     name: { zh: '樱刃 · 凛', en: 'Rin · Katana' },
-    role: { zh: '近战旋风 · 斩弹', en: 'Melee Spin · Deflect' },
+    role: { zh: '近战 · 飞剑环绕', en: 'Melee · Orbiting blades' },
     ability: {
-      zh: '高速回旋斩杀周围所有敌人，斩击技 +25%',
-      en: '360° whirlwind katana spin shreds nearby foes, +25% Slash dmg',
+      zh: '三把飞剑环绕攻击附近敌人，斩击伤害 +25%',
+      en: 'Three orbiting blades strike nearby foes. +25% Slash damage.',
     },
     baseAtk: 25,
     baseHp: 5,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OrbitBlades } from './orbitBlades';
 import { SoundEngine } from './audio';
 import { getLevelConfig, type LevelConfig } from './levels';
 import {
@@ -303,10 +304,14 @@ export class CursedRushEngine {
   private tmpColor = new THREE.Color();
   private castPulse = 0;
   private dashLunge = 0;
-  private katanaSpinAngle = 0;
+  private orbitAngle = 0;
+  private orbitBlades = new OrbitBlades(MAX_HEROES);
+  private get meleeRadius(): number {
+    return 3.7 + this.weaponTier * 0.55;
+  }
   private katanaVortexGroup = new THREE.Group();
   private katanaVortexMeshes: THREE.Mesh[] = [];
-  private katanaSpinActive = 0;
+  private bladeHitTime = 0;
 
   // Domain Expansion VFX (Hollow Purple Orb + Dome + Magic Circle)
   private domainGroup = new THREE.Group();
@@ -515,14 +520,14 @@ export class CursedRushEngine {
     this.squadBadge.position.set(0, 2.9, PLAYER_Z);
     this.scene.add(this.squadRoot, this.squadBadge);
 
-    // 360-degree Drawn Anime Katana Spin Vortex Blades (using vfx_katana_spin.png!)
+    // The translucent slash trail rotates independently of the running sprites.
     for (let k = 0; k < MAX_HEROES; k++) {
       const bladeMesh = new THREE.Mesh(this.katanaWaveGeo, this.heroBulletMats.katana);
       bladeMesh.visible = false;
       this.katanaVortexMeshes.push(bladeMesh);
       this.katanaVortexGroup.add(bladeMesh);
     }
-    this.scene.add(this.katanaVortexGroup);
+    this.scene.add(this.katanaVortexGroup, this.orbitBlades);
 
     // 4 Horde Minion InstancedMeshes with live GPU leg-stride & hair-wind vertex animation!
     const makeHordeInst = (tex: THREE.Texture, w: number, h: number) => {
@@ -1009,6 +1014,8 @@ export class CursedRushEngine {
     this.fireRateMult = champ === 'ninja' ? 1.2 : 1.0;
     this.damageMult = 1 + this.save.upgrades.damage * 0.15;
     this.cdMult = Math.max(0.4, (1 - (this.save.upgrades.cooldown ?? 0) * 0.05) * (champ === 'ninja' ? 0.85 : 1.0));
+    this.orbitAngle = 0;
+    this.bladeHitTime = 0;
     this.fireTimer = 0;
     this.shotCounter = 0;
     this.spawnWaveTimer = 1.6 / this.levelCfg.speedMult;
@@ -1397,6 +1404,9 @@ export class CursedRushEngine {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    this.orbitBlades.geometry.dispose();
+    this.orbitBlades.material.dispose();
+    this.orbitBlades.dispose();
     this.renderer.dispose();
   }
 
@@ -1482,8 +1492,8 @@ export class CursedRushEngine {
     if (this.castPulse > 0) this.castPulse = Math.max(0, this.castPulse - dt * 6);
     if (this.dashLunge > 0) this.dashLunge = Math.max(0, this.dashLunge - dt * 5);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
-    if (this.katanaSpinActive > 0) this.katanaSpinActive = Math.max(0, this.katanaSpinActive - dt);
-    this.katanaSpinAngle += dt * (this.katanaSpinActive > 0 ? 22 : 10);
+    if (this.bladeHitTime > 0) this.bladeHitTime = Math.max(0, this.bladeHitTime - dt);
+    this.orbitAngle = (this.orbitAngle + dt * (4.4 + this.bladeHitTime * 8)) % (2 * Math.PI);
 
     // Tick active skill cooldowns
     for (const k of ['dash', 'slash', 'blackflash'] as SkillId[]) {
@@ -1705,11 +1715,10 @@ export class CursedRushEngine {
       const bz = PLAYER_Z + oz - 1.2;
 
       if (heroId === 'katana') {
-        // TRUE MELEE 360° WHIRLWIND SPIN (fair radius & no infinite knockback; witch fireballs must be dodged or parried with Skill 1!)
-        const meleeRadius = 3.7 + this.weaponTier * 0.55;
+        const meleeRadius = this.meleeRadius;
         let hitSomething = false;
 
-        // Slash all enemies in 360° melee spin radius
+        // The orbit is visual only. Deal one area hit per volley.
         for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
           const en = this.enemies[ei];
           const dist = Math.hypot(en.x - bx, en.z - (PLAYER_Z + oz));
@@ -1739,11 +1748,8 @@ export class CursedRushEngine {
         }
 
         if (hitSomething) {
-          this.katanaSpinActive = 0.42;
+          this.bladeHitTime = 0.42;
           this.spawnRing(bx, 0.35, PLAYER_Z + oz, '#38bdf8', meleeRadius * 0.95);
-        } else {
-          // Light spin flourish even while advancing so her melee stance looks alive!
-          this.katanaSpinActive = Math.max(this.katanaSpinActive, 0.18);
         }
       } else if (heroId === 'mage') {
         // LONG-RANGE HOMING GOLDEN TALISMAN ORB with AoE explosion!
@@ -2808,6 +2814,8 @@ export class CursedRushEngine {
     const counts = [0, 0, 0];
 
     for (const vm of this.katanaVortexMeshes) vm.visible = false;
+    this.orbitBlades.count = 0;
+    this.heroBulletMats.katana.opacity = 0.22 + this.bladeHitTime * 0.75;
     let vortexIdx = 0;
 
     for (let i = 0; i < visible; i++) {
@@ -2822,14 +2830,8 @@ export class CursedRushEngine {
       const wz = PLAYER_Z + oz + dashOffsetZ;
 
       const memberId = this.getMemberHeroId(i);
-      const isSpinningKatana = memberId === 'katana' && this.phase === 'playing' && this.katanaSpinActive > 0;
-
       this.dummy.position.set(wx, 1.15 * heroScale + hop * 0.14, wz);
-      this.dummy.rotation.set(
-        skillPitch,
-        isSpinningKatana ? this.katanaSpinAngle + i : strafeYaw + idleLookY,
-        isSpinningKatana ? 0 : strafeTilt + waddle
-      );
+      this.dummy.rotation.set(skillPitch, strafeYaw + idleLookY, strafeTilt + waddle);
       const cls = this.heroIdToInstIdx(memberId);
       const leaderBoost = i === 0 ? 1.12 : 1.0;
       this.dummy.scale.set(
@@ -2840,13 +2842,14 @@ export class CursedRushEngine {
       this.dummy.updateMatrix();
       this.allyInsts[cls].setMatrixAt(counts[cls]++, this.dummy.matrix);
 
-      // Show drawn 360° katana whirlwind blade ring around spinning Katana heroines!
-      if (isSpinningKatana && vortexIdx < this.katanaVortexMeshes.length) {
-        const vm = this.katanaVortexMeshes[vortexIdx++];
-        vm.visible = true;
-        vm.position.set(wx, 0.65, wz);
-        vm.rotation.y = this.katanaSpinAngle * 1.45 + i * 2;
-        vm.scale.setScalar(0.95 + this.weaponTier * 0.16);
+      if (memberId === 'katana' && this.phase === 'playing') {
+        const angle = this.orbitAngle + i * 0.85;
+        this.orbitBlades.addOrbit(wx, wz, this.meleeRadius, angle);
+        const trail = this.katanaVortexMeshes[vortexIdx++];
+        trail.visible = true;
+        trail.position.set(wx, 0.55, wz);
+        trail.rotation.y = angle;
+        trail.scale.setScalar(this.meleeRadius / 3.6);
       }
 
       const auraPulse = 1 + Math.sin(t * 5 + i) * 0.1;
