@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BossPattern } from './levels';
 
-export const BOSS_HP = 10000;
+export const BOSS_HP = 3333;
 type Lane = { x: number; half: number };
 type Result = 'dodge' | 'hit' | 'parry';
 const clamp = THREE.MathUtils.clamp;
