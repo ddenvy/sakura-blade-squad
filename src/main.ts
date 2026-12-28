@@ -308,6 +308,23 @@ function refreshMenuMeta(): void {
   $('heroes-coins').textContent = `${save.coins}`;
 }
 
+const duelCues = {
+  en: {
+    phase: 'Next phase · Faster attacks',
+    ready: 'Move the diamond out of red', fan: 'Blade fan · Dodge or parry',
+    homing: 'Locked on · Move now', tracking: 'Tracking…', charge: 'Rush · Sidestep',
+    summon: 'Spirits · Find the gap', barrage: 'Blade rain · Find the gap',
+    hit: 'Hit!', dodge: 'Dodge · Counterstrike', parry: 'Perfect parry!',
+  },
+  zh: {
+    phase: '下一阶段 · 攻击加速',
+    ready: '移动菱形标记，避开红区', fan: '飞刃 · 闪避或弹反',
+    homing: '已锁定 · 快闪避', tracking: '追踪中…', charge: '冲锋 · 向两侧闪避',
+    summon: '召唤 · 寻找空隙', barrage: '剑雨 · 寻找空隙',
+    hit: '受到攻击！', dodge: '闪避 · 反击', parry: '完美弹反！',
+  },
+};
+
 function updateHud(snap: HudSnapshot): void {
   const t = I18N[save.lang];
   canReviveNow = snap.canRevive;
@@ -320,11 +337,19 @@ function updateHud(snap: HudSnapshot): void {
   overlayCards.classList.toggle('hidden', snap.phase !== 'cards');
   overlayEnd.classList.toggle('hidden', snap.phase !== 'victory' && snap.phase !== 'defeat');
 
-  $('stage-label').textContent = snap.bossActive
-    ? `${t.bossPrefix} · ${snap.stage}/10 ${snap.levelName}`
-    : `${snap.stage}/10 · ${snap.levelName} (${snap.speedMult.toFixed(2)}×)`;
-
-  $('progress-fill').style.width = `${Math.round(snap.progress * 100)}%`;
+  const boss = snap.boss;
+  const cue = $('duel-cue');
+  hudTop.classList.toggle('duel', !!boss);
+  cue.classList.toggle('hidden', !boss || !playing);
+  if (boss) {
+    $('stage-label').textContent = `${['I','II','III'][boss.phase - 1]} · ${boss.name}  ${Math.ceil(boss.hp * 100)}%`;
+    cue.textContent = duelCues[save.lang][boss.cue];
+    cue.classList.toggle('danger', boss.danger || boss.cue === 'hit');
+    cue.classList.toggle('success', boss.cue === 'dodge' || boss.cue === 'parry');
+  } else {
+    $('stage-label').textContent = `${snap.stage}/10 · ${snap.levelName} (${snap.speedMult.toFixed(2)}×)`;
+  }
+  $('progress-fill').style.width = `${(boss?.hp ?? snap.progress) * 100}%`;
   $('hud-coins').textContent = `${snap.coinsRun}`;
   $('hud-kills').textContent = `${snap.kills}`;
 
@@ -694,13 +719,10 @@ window.addEventListener('keydown', unlockMenuAudio);
     './art/ally_katana.png',
     './art/ally_mage.png',
     './art/ally_ninja.png',
-    './art/enemy_blade.png',
-    './art/enemy_runner.png',
-    './art/enemy_tank.png',
-    './art/enemy_bomber.png',
-    './art/enemy_witch.png',
-    './art/boss_01.png',
-    './art/boss_queen.png',
+    getLevelConfig(save.stage).hordeSprite,
+    getLevelConfig(save.stage).bossSprite,
+    './art/shot_storm.webp',
+    './art/shot_counter.webp',
     './art/vfx_katana_spin.png',
     './art/vfx_mage_talisman.png',
     './art/vfx_ninja_fan.png',

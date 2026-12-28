@@ -1487,3 +1487,31 @@ button small::before {
 @media (prefers-reduced-motion: reduce) {
   .fx-flash { display: none; }
 }
+
+#hud-top.duel .progress-boss, #hud-top.duel .combo-badge { display: none; }
+.duel .stage-pill { min-width: 0; padding-inline: 7px; }
+.duel .stage-label { font-size: clamp(9px, 2.75vw, 12px); letter-spacing: 0; white-space: nowrap; }
+.duel .progress-track { background: #180b26; box-shadow: 0 0 0 1px #f6c37c99; }
+.duel .progress-fill {
+  background: linear-gradient(#ffb57e, #f74054 44%, #bc1347);
+  box-shadow: 0 0 7px #ff37478a;
+}
+.duel .progress-track::after {
+  content: "";
+  position: absolute;
+  inset: -1px 33.33%;
+  border-inline: 2px solid #fff1ba;
+}
+#duel-cue {
+  align-self: center;
+  padding: 5px 15px;
+  border: 1px solid var(--gold);
+  border-radius: 20px;
+  font-size: clamp(12px,3.5vw,15px);
+  font-weight: 800;
+  background: var(--lacquer);
+  color: #fff2d3;
+  box-shadow: 0 3px 9px #1d092b55;
+}
+#duel-cue.danger { background: #750f2bf5; border-color: #ffb478; color: white; }
+#duel-cue.success { background: #075059f5; border-color: #7dfff2; }

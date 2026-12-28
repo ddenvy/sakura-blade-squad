@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BossDuel, BOSS_HP } from './bossDuel';
 import { AttackEffects } from './attackEffects';
 import { FlightPath } from './attackTrails';
 import { OrbitBlades } from './orbitBlades';
@@ -75,7 +76,6 @@ interface EnemyEntity {
   mesh?: THREE.Group;
   sprite?: THREE.Sprite;
   spriteMat?: THREE.SpriteMaterial;
-  hpSprite?: THREE.Sprite;
 }
 
 interface EnemyProjectile {
@@ -198,7 +198,7 @@ export interface HudSnapshot {
   skillCooldowns: Record<SkillId, number>;
   domainCharge: number;
   domainActive: boolean;
-  bossActive: boolean;
+  boss: { name: string; phase: number; hp: number; cue: BossDuel['cue']; danger: boolean } | null;
   canRevive: boolean;
 }
 
@@ -250,7 +250,16 @@ export class CursedRushEngine {
   private allySheetRows = 3;
   private hordeAnimUniform = { value: 0 };
   private hordeTextures: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.Texture>;
+  private monsterSource = new THREE.Source(null);
+  private monsterTiles = Array.from({ length: 6 }, () => {
+    const tile = new THREE.Texture();
+    tile.source = this.monsterSource;
+    return tile;
+  });
+  private strikeDelay = 0;
+  private monsterSheet = '';
   private eliteTex: THREE.Texture;
+  private duel: BossDuel;
   private bossTexCache = new Map<string, THREE.Texture>();
   private skyTexCache = new Map<string, THREE.Texture>();
   private propTexCache = new Map<string, THREE.Texture>();
@@ -341,6 +350,9 @@ export class CursedRushEngine {
   private heroBulletMats: Record<HeroId, THREE.MeshBasicMaterial>;
   private shots: Record<'mage' | 'ninja', THREE.InstancedMesh>;
   private enemyOrbGeo = new THREE.PlaneGeometry(1.55, 1.55);
+  private enemyWeapon = new THREE.MeshBasicMaterial({
+    map: this.monsterTiles[5], transparent: true, alphaTest: .1, depthWrite: false, toneMapped: false,
+  });
   private orbMaterials = [false, true].map(parried => new THREE.MeshBasicMaterial({
     map: createOrbTexture(parried), transparent: true, depthWrite: false, toneMapped: false,
   }));
@@ -443,13 +455,13 @@ export class CursedRushEngine {
       this.loadSpriteSheetTexture('./art/sheet_mage.png', this.allySheetCols, this.allySheetRows),
       this.loadSpriteSheetTexture('./art/sheet_ninja.png', this.allySheetCols, this.allySheetRows),
     ];
-    this.hordeTextures = {
-      blade: this.loadArtTexture('./art/enemy_blade.png'),
-      runner: this.loadArtTexture('./art/enemy_runner.png'),
-      tank: this.loadArtTexture('./art/enemy_tank.png'),
-      bomber: this.loadArtTexture('./art/enemy_bomber.png'),
-    };
-    this.eliteTex = this.loadArtTexture('./art/enemy_witch.png');
+    const [blade, runner, tank, bomber, elite, weapon] = this.monsterTiles;
+    this.hordeTextures = { blade, runner, tank, bomber };
+    this.eliteTex = elite;
+    this.duel = new BossDuel([
+      weapon, this.loadArtTexture('./art/shot_storm.webp'), this.loadArtTexture('./art/shot_counter.webp'), bomber,
+    ], PLAYER_Z);
+    this.scene.add(this.duel);
     this.relicTex = this.loadArtTexture('./art/chibi_chest.png');
     this.skyTex = this.loadArtTexture('./art/sakura_sky.jpg');
 
@@ -532,6 +544,7 @@ export class CursedRushEngine {
         side: THREE.DoubleSide,
       });
       const inst = new THREE.InstancedMesh(spriteGeo, mat, MAX_HEROES);
+      inst.renderOrder = 2;
       inst.count = 0;
       this.allyInsts.push(inst);
       this.squadRoot.add(inst);
@@ -573,6 +586,7 @@ export class CursedRushEngine {
         map: tex,
         transparent: true,
         alphaTest: 0.25,
+        toneMapped: false,
         side: THREE.DoubleSide,
       });
       mat.onBeforeCompile = (shader) => {
@@ -612,9 +626,9 @@ export class CursedRushEngine {
 
     this.hordeInsts = {
       blade: makeHordeInst(this.hordeTextures.blade, 2.0, 1.9),
-      runner: makeHordeInst(this.hordeTextures.runner, 1.65, 1.8),
-      tank: makeHordeInst(this.hordeTextures.tank, 2.1, 2.65),
-      bomber: makeHordeInst(this.hordeTextures.bomber, 1.7, 2.3),
+      runner: makeHordeInst(this.hordeTextures.runner, 1.85, 1.8),
+      tank: makeHordeInst(this.hordeTextures.tank, 2.7, 2.65),
+      bomber: makeHordeInst(this.hordeTextures.bomber, 1.85, 1.85),
     };
 
     const mShadowGeo = new THREE.CircleGeometry(0.55, 12);
@@ -858,9 +872,28 @@ export class CursedRushEngine {
     }
   }
 
+  private loadMonsters(url: string): void {
+    if (this.monsterSheet === url) return;
+    this.monsterSheet = url;
+    new THREE.ImageLoader().load(url, image => {
+      if (this.monsterSheet !== url) return;
+      this.monsterSource.data = image;
+      this.monsterTiles.forEach((tex, index) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.repeat.set(.984 / 3, .984 / 2);
+        tex.offset.set((index % 3 + .008) / 3, (1 - Math.floor(index / 3) + .008) / 2);
+        tex.needsUpdate = true;
+      });
+    }, undefined, () => {
+      if (this.monsterSheet === url && url !== './art/horde_01.webp') this.loadMonsters('./art/horde_01.webp');
+    });
+  }
+
   public applyBiome(stage: number): void {
     const cfg = getLevelConfig(stage);
     this.levelCfg = cfg;
+    this.loadMonsters(cfg.hordeSprite);
+    this.getBossTexture(cfg.bossSprite);
 
     // Update sky backdrop: every single level 1..10 uses bespoke hand-painted anime art!
     if (this.dynamicSkyTex) {
@@ -1054,6 +1087,7 @@ export class CursedRushEngine {
     this.bladeHitTime = 0;
     this.fireTimer = 0;
     this.shotCounter = 0;
+    this.strikeDelay = 0;
     this.spawnWaveTimer = 1.6 / this.levelCfg.speedMult;
     this.gateSpawnTimer = 4.2 / this.levelCfg.speedMult;
     this.barrelSpawnTimer = 7.0 / this.levelCfg.speedMult;
@@ -1111,7 +1145,7 @@ export class CursedRushEngine {
         if (en.mesh) this.scene.remove(en.mesh);
         this.enemies.splice(i, 1);
       } else if (en.isBoss) {
-        en.z = Math.min(en.z, -20);
+        this.duel.clearAttack();
       }
     }
     this.spawnRing(this.playerX, 0.4, PLAYER_Z, '#fbbf24', 14);
@@ -1187,6 +1221,7 @@ export class CursedRushEngine {
       this.attackFx.burst('dash', this.playerX, 1.5, PLAYER_Z - 2, 11.5, 0.56, 12);
       this.spawnSparks(this.playerX, 1.4, PLAYER_Z - 2.0, '#38bdf8', 22);
 
+      if (this.bossAlive) this.duel.dash();
       // Parry all enemy projectiles within range!
       let parriedCount = 0;
       for (const orb of this.enemyOrbs) {
@@ -1197,6 +1232,7 @@ export class CursedRushEngine {
           orb.vz = -42;
           orb.vx = -orb.vx * 0.5;
           orb.mesh.material = this.orbMaterials[1];
+          orb.mesh.clear();
           parriedCount++;
         }
       }
@@ -1414,6 +1450,9 @@ export class CursedRushEngine {
   }
 
   private clearDynamicEntities(): void {
+    this.duel.visible = false;
+    this.duel.clearAttack();
+    this.bossAlive = false;
     this.attackFx.reset();
     for (const g of this.gates) {
       g.panelTex.dispose();
@@ -1451,7 +1490,10 @@ export class CursedRushEngine {
     this.bullets = [];
     for (const p of this.particles) this.scene.remove(p.mesh);
     this.particles = [];
-    for (const r of this.rings) this.scene.remove(r.mesh);
+    for (const r of this.rings) {
+      (r.mesh.material as THREE.Material).dispose();
+      this.scene.remove(r.mesh);
+    }
     this.rings = [];
     for (const d of this.dyingEnemies) {
       d.mesh.geometry.dispose();
@@ -1480,6 +1522,11 @@ export class CursedRushEngine {
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
+    this.clearDynamicEntities();
+    this.duel.dispose();
+    this.enemyWeapon.dispose();
+    for (const tile of this.monsterTiles) tile.dispose();
+    for (const tex of this.bossTexCache.values()) tex.dispose();
     this.attackFx.dispose();
     for (const mat of this.orbMaterials) {
       mat.map?.dispose();
@@ -1685,9 +1732,7 @@ export class CursedRushEngine {
 
       if (progress >= 1) {
         this.bossSpawned = true;
-        this.bossAlive = true;
         this.spawnBoss();
-        this.spawnHordeWave(-48, Math.min(60, Math.round(30 * this.levelCfg.hordeMult)));
         this.cb.onToast(`${this.levelCfg.bossName[lang]} · ${I18N[lang].bossToast}`);
       }
     }
@@ -1742,7 +1787,7 @@ export class CursedRushEngine {
       const distance = -item.group.position.z;
       item.arch.material.opacity = THREE.MathUtils.smoothstep(distance, 7, 21)
         * (1 - THREE.MathUtils.smoothstep(distance, 40, 67));
-      item.group.visible = item.arch.material.opacity > 0;
+      item.group.visible = !this.bossAlive && item.arch.material.opacity > 0;
       if (!item.group.visible) continue;
       item.lanterns.forEach((l, idx) => {
         l.scale.x = l.scale.z = item.arch.material.opacity;
@@ -1926,6 +1971,10 @@ export class CursedRushEngine {
     this.scene.add(mesh);
     mesh.rotation.x = -0.56;
     mesh.renderOrder = 5;
+    const blades = new THREE.Mesh(this.enemyOrbGeo, this.enemyWeapon);
+    blades.scale.setScalar(1.24);
+    blades.renderOrder = 6;
+    mesh.add(blades);
     this.enemyOrbs.push({ trail: new FlightPath(x, z), x, z, vx, vz, life: 4.5, parried: false, mesh });
   }
 
@@ -2462,8 +2511,8 @@ export class CursedRushEngine {
         hitFlash: 0,
         attackTimer: 99,
         bobOffset: Math.random() * Math.PI * 2,
-        baseW: kind === 'tank' ? 2.1 : kind === 'runner' ? 1.65 : 2.0,
-        baseH: kind === 'tank' ? 2.65 : kind === 'bomber' ? 2.3 : 1.9,
+        baseW: kind === 'tank' ? 2.7 : kind === 'blade' ? 2 : 1.85,
+        baseH: kind === 'tank' ? 2.65 : kind === 'blade' ? 1.9 : 1.85,
       });
     }
   }
@@ -2478,7 +2527,11 @@ export class CursedRushEngine {
   }
 
   private spawnBoss(): void {
-    this.spawnSpecialEnemy(0, -34, true, true);
+    // Clear the runner lane before the duel. No stray hits during the entrance.
+    this.clearDynamicEntities();
+    this.bossAlive = true;
+    this.duel.start(this.stage, this.levelCfg.bossPattern);
+    this.spawnSpecialEnemy(0, -27, true, true);
   }
 
   private spawnSpecialEnemy(x: number, z: number, isElite: boolean, isBoss: boolean): void {
@@ -2494,12 +2547,13 @@ export class CursedRushEngine {
     const spriteMat = new THREE.SpriteMaterial({
       map: isBoss ? this.getBossTexture(this.levelCfg.bossSprite) : this.eliteTex,
       color: baseTint,
+      toneMapped: false,
       transparent: true,
       alphaTest: 0.2,
     });
     const sprite = new THREE.Sprite(spriteMat);
-    const baseW = isBoss ? 6.6 : 2.9;
-    const baseH = isBoss ? 6.8 : 2.9;
+    const baseW = isBoss ? 8.8 : 2.9;
+    const baseH = isBoss ? 8.8 : 2.9;
     sprite.scale.set(baseW, baseH, 1);
     sprite.position.y = baseH * 0.48;
     group.add(sprite);
@@ -2517,15 +2571,7 @@ export class CursedRushEngine {
     ring.position.y = 0.08;
     group.add(ring);
 
-    let hpSprite: THREE.Sprite | undefined;
-    const stageScale = this.levelCfg.hpMult;
-    const maxHp = Math.round(isBoss ? (this.stage === 1 ? 1450 : 2100 * stageScale) : 145 * stageScale);
-    if (isBoss) {
-      hpSprite = createLabelSprite(`${maxHp}`, '#fecdd3', 'rgba(136, 19, 55, 0.9)');
-      hpSprite.scale.set(4.2, 1.4, 1);
-      hpSprite.position.set(0, 7.2, 0);
-      group.add(hpSprite);
-    }
+    const maxHp = isBoss ? BOSS_HP : Math.round(145 * this.levelCfg.hpMult);
 
     group.position.set(x, 0, z);
     this.scene.add(group);
@@ -2549,8 +2595,51 @@ export class CursedRushEngine {
       mesh: group,
       sprite,
       spriteMat,
-      hpSprite,
     });
+  }
+
+  private updateBoss(en: EnemyEntity, index: number, dt: number): void {
+    const duel = this.duel;
+    const previousPhase = duel.phase;
+    const wasAiming = duel.lanes.length > 0;
+    const result = duel.tick(dt, this.playerX, en);
+    if (previousPhase !== duel.phase) {
+      this.attackFx.burst('flash', en.x, 4, en.z, 12, .55);
+      this.screenShake = .48;
+      this.squadHp = Math.min(this.maxSquadHp, this.squadHp + 1);
+      this.sound.playExplosion('void');
+    }
+    if (!wasAiming && duel.lanes.length) this.sound.playShot(2);
+    if (result === 'hit') {
+      const base = this.stage === 1 && this.squadCount === 1 ? 1 : 2 + Math.floor(this.stage / 4);
+      const loss = Math.max(1, Math.round(base * Math.max(.35, 1 - this.mods.magnetShield * .35)));
+      this.takeSquadDamage(loss);
+      this.attackFx.burst('flash', this.playerX, 1, PLAYER_Z, 4.7);
+      this.screenShake = .5;
+      this.sound.playGate(false);
+    } else if (result) {
+      this.sound.playGate(true);
+      this.attackFx.burst('cut', this.playerX, 1, PLAYER_Z, 3.6);
+      if (result === 'parry' && this.domainTimer <= 0) {
+        this.domainCharge = Math.min(100, this.domainCharge + 1.5);
+      }
+    }
+    if (duel.counterLanded) {
+      this.attackFx.burst('mage', en.x, 3.6, en.z, 7, .33);
+      this.bladeHitTime = .42;
+      // The return strike spends unused armor damage for close-range parties.
+      const damage = duel.counterDamage();
+      this.damageEnemy(en, index, damage, '#ffdc6d', true);
+      if (!this.bossAlive) return;
+    }
+    const recoil = Math.max(0, en.hitFlash / .09);
+    const breath = Math.sin(duel.elapsed * 3.3);
+    const lift = Math.sin(duel.windup * Math.PI);
+    en.mesh!.position.set(en.x, 0, en.z);
+    en.sprite!.position.y = en.baseH * .47 + .2 * breath + lift * .55;
+    en.sprite!.scale.setScalar(en.baseW * (1 + lift * .07 + .015 * breath - recoil * .014));
+    en.spriteMat!.rotation = .026 * Math.sin(duel.elapsed * 2.8) - .06 * duel.flight;
+    en.spriteMat!.color.setRGB(1 + recoil * .25, 1 - lift * .21, 1 - lift * .26);
   }
 
   private updateEnemies(dt: number): void {
@@ -2562,6 +2651,7 @@ export class CursedRushEngine {
       bomber: 0,
     };
     let shadowIdx = 0;
+    this.strikeDelay -= dt;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const en = this.enemies[i];
@@ -2569,8 +2659,12 @@ export class CursedRushEngine {
       if (en.freezeTimer > 0) en.freezeTimer -= dt;
       if (en.hitFlash > 0) en.hitFlash -= dt;
 
+      if (en.isBoss) {
+        this.updateBoss(en, i, dt);
+        continue;
+      }
       const distZ = PLAYER_Z - en.z;
-      const isLunging = !en.isBoss && en.kind !== 'tank' && distZ > 0 && distZ < 10.5;
+      const isLunging = en.kind !== 'tank' && distZ > 0 && distZ < 10.5;
       const lungeMult = isLunging ? 1.24 : 1.0;
 
       // Unique movement per role: Runners weave fast in zigzags!
@@ -2582,63 +2676,47 @@ export class CursedRushEngine {
           ROAD_HALF_WIDTH - 0.65
         );
       } else {
-        const pull = en.isBoss ? 2.2 : isLunging ? 2.6 : 1.1;
+        const pull = isLunging ? 2.6 : 1.1;
         const dx = this.playerX - en.x;
         en.x += THREE.MathUtils.clamp(dx, -pull, pull) * dt * slow;
       }
       const enMoveX = (en.x - prevEnX) / Math.max(0.001, dt);
       en.z += en.speed * lungeMult * dt * slow * (this.domainTimer > 0 ? 0.42 : 1);
 
-      // Unique Boss Attack Patterns & Witch Ranged Fireballs
-      if ((en.isElite || en.isBoss) && en.z > -38 && en.z < PLAYER_Z - 5 && en.freezeTimer <= 0) {
+      if (en.isElite && en.z > -38 && en.z < PLAYER_Z - 5 && en.freezeTimer <= 0) {
         en.attackTimer -= dt;
         if (en.attackTimer <= 0) {
-          if (en.isBoss) {
-            const pat = this.levelCfg.bossPattern;
-            en.attackTimer = pat === 'barrage' ? 1.9 : 2.3;
-            const spreadArr = pat === 'barrage' ? [-3.4, -1.7, 0, 1.7, 3.4] : pat === 'fan' ? [-2.5, 0, 2.5] : [-1.2, 1.2];
-            for (const spreadX of spreadArr) {
-              const tx = this.playerX + spreadX - en.x;
-              const tz = PLAYER_Z - en.z;
-              const len = Math.max(1, Math.hypot(tx, tz));
-              const orbSpd = pat === 'homing' ? 24 : 20;
-              this.spawnEnemyOrb(en.x, en.z + 1.5, (tx / len) * orbSpd, (tz / len) * orbSpd);
-            }
-            if (pat === 'charge') {
-              en.z = Math.min(PLAYER_Z - 6, en.z + 5.5);
-              this.spawnRing(en.x, 0.3, en.z, '#fb7185', 5.0);
-            } else if (pat === 'summon' && this.enemies.length < MAX_HORDE_MINIONS - 15) {
-              this.spawnHordeWave(en.z + 2, 8);
-            }
-          } else {
-            en.attackTimer = this.stage === 1 ? 2.6 : Math.max(1.5, 2.1 - this.stage * 0.06);
-            const tx = this.playerX - en.x;
-            const tz = PLAYER_Z - en.z;
-            const len = Math.max(1, Math.hypot(tx, tz));
-            this.spawnEnemyOrb(en.x, en.z + 1.0, (tx / len) * (18 + this.stage * 0.8), (tz / len) * (18 + this.stage * 0.8));
-          }
+          en.attackTimer = this.stage === 1 ? 2.6 : Math.max(1.5, 2.1 - this.stage * .06);
+          const tx = this.playerX - en.x;
+          const tz = PLAYER_Z - en.z;
+          const speed = (18 + this.stage * .8) / Math.max(1, Math.hypot(tx, tz));
+          this.attackFx.burst('void', en.x, 1.35, en.z, 2.5, .28);
+          this.spawnEnemyOrb(en.x, en.z + 1, tx * speed, tz * speed);
         }
       }
 
+      // Show the swing just before contact. Keep the front row readable in crowds.
+      if (distZ > 1.1 && distZ < 3.7 && Math.abs(en.x - this.playerX) < 2.3 && this.strikeDelay <= 0 && en.freezeTimer <= 0) {
+        const effect = en.kind === 'runner' ? 'cut' : en.kind === 'blade' ? 'slash' : en.kind === 'witch' ? 'void' : en.kind === 'tank' ? 'mage' : 'flash';
+        this.attackFx.burst(effect, en.x, 1, en.z + .8, en.kind === 'tank' ? 3.7 : 2.6, .21);
+        this.strikeDelay = .14;
+      }
+
       // Collision with squad (enemy damage scales hard with levelCfg.dmgMult on Stage 2-10!)
-      if (en.z >= PLAYER_Z - 1.1 && en.z <= PLAYER_Z + 1.5 && Math.abs(en.x - this.playerX) < (en.isBoss ? 3.2 : 2.3)) {
-        const rawLoss = (en.isBoss ? 4 : en.kind === 'bomber' || en.kind === 'tank' ? 2 : en.isElite ? 2 : 1) * this.levelCfg.dmgMult;
+      if (en.z >= PLAYER_Z - 1.1 && en.z <= PLAYER_Z + 1.5 && Math.abs(en.x - this.playerX) < 2.3) {
+        const rawLoss = (en.kind === 'bomber' || en.kind === 'tank' ? 2 : en.isElite ? 2 : 1) * this.levelCfg.dmgMult;
         const loss = Math.max(1, Math.round(rawLoss * shieldMult));
-        this.screenShake = Math.max(this.screenShake, en.isBoss ? 0.75 : en.kind === 'bomber' ? 0.55 : 0.28);
+        this.screenShake = Math.max(this.screenShake, en.kind === 'bomber' ? 0.55 : 0.28);
         this.takeSquadDamage(loss);
         if (en.kind === 'bomber') {
           this.spawnRing(en.x, 0.35, en.z, '#f97316', 5.5);
           this.sound.playExplosion('void');
         }
-        this.spawnSparks(en.x, 1.0, en.z, '#fb7185', en.isBoss ? 14 : 6);
-        if (en.isBoss) {
-          en.z -= 6.5;
-        } else {
-          if (en.spriteMat) en.spriteMat.dispose();
-          if (en.mesh) this.scene.remove(en.mesh);
-          this.enemies.splice(i, 1);
-          continue;
-        }
+        this.spawnSparks(en.x, 1.0, en.z, '#fb7185', 6);
+        if (en.spriteMat) en.spriteMat.dispose();
+        if (en.mesh) this.scene.remove(en.mesh);
+        this.enemies.splice(i, 1);
+        continue;
       }
 
       if (en.z > 20) {
@@ -2648,25 +2726,22 @@ export class CursedRushEngine {
         continue;
       }
 
-      const hopPhase = this.animTime * (en.isBoss ? 6.0 : en.kind === 'runner' ? 17.0 : isLunging ? 15.0 : 10.5) * slow + en.bobOffset;
+      const hopPhase = this.animTime * (en.kind === 'runner' ? 17.0 : isLunging ? 15.0 : 10.5) * slow + en.bobOffset;
       const hop = Math.abs(Math.sin(hopPhase));
       const squash = Math.cos(hopPhase * 2) * 0.1;
 
       if (en.mesh && en.sprite && en.spriteMat) {
         en.mesh.position.set(en.x, 0, en.z);
         const windup = en.attackTimer < 0.45 && en.freezeTimer <= 0 ? (0.45 - en.attackTimer) * 0.42 : 0;
-        en.sprite.position.y = en.baseH * 0.48 + hop * (en.isBoss ? 0.48 : 0.36) + windup * 0.5;
+        en.sprite.position.y = en.baseH * 0.48 + hop * 0.36 + windup * 0.5;
         if (en.hitFlash > 0) {
           en.sprite.scale.set(en.baseW * 1.24, en.baseH * 0.78, 1);
           en.spriteMat.color.setHex(0xffc2d4);
         } else {
           en.sprite.scale.set(en.baseW * (1 - squash + windup * 0.55), en.baseH * (1 + squash + windup * 0.55), 1);
-          en.spriteMat.color.setHex(en.freezeTimer > 0 ? 0x7dd3fc : en.isBoss ? 0xffffff : 0xffd1dc);
+          en.spriteMat.color.setHex(en.freezeTimer > 0 ? 0x7dd3fc : 0xffffff);
         }
-        en.spriteMat.rotation = Math.sin(hopPhase * 0.5) * (en.isBoss ? 0.1 : 0.18) - THREE.MathUtils.clamp(enMoveX * 0.04, -0.22, 0.22);
-        if (en.isBoss && en.hpSprite) {
-          updateLabelSprite(en.hpSprite, `${Math.max(0, Math.ceil(en.hp))}`, '#fecdd3', 'rgba(136, 19, 55, 0.9)');
-        }
+        en.spriteMat.rotation = Math.sin(hopPhase * 0.5) * 0.12 - THREE.MathUtils.clamp(enMoveX * 0.04, -0.22, 0.22);
       } else if (en.kind === 'blade' || en.kind === 'runner' || en.kind === 'tank' || en.kind === 'bomber') {
         const inst = this.hordeInsts[en.kind];
         const idx = hordeCounts[en.kind];
@@ -2724,7 +2799,12 @@ export class CursedRushEngine {
     }
   }
 
-  private damageEnemy(en: EnemyEntity, idx: number, dmg: number, sparkColor: string): void {
+  private damageEnemy(en: EnemyEntity, idx: number, dmg: number, sparkColor: string, counter = false): void {
+    if (en.isBoss && !counter) {
+      dmg = this.duel.absorb(dmg);
+      if (this.domainTimer > 0) dmg *= 2;
+      if (dmg <= 0) return;
+    }
     en.hp -= dmg;
     en.hitFlash = 0.09;
     if (en.hp <= 0) {
@@ -2771,6 +2851,7 @@ export class CursedRushEngine {
       // Bomber chain-explosion damages nearby enemies when killed from afar!
       if (wasBomber) {
         this.sound.playExplosion('void');
+        this.attackFx.burst('flash', deadX, 1, deadZ, 4, .24);
         this.spawnRing(deadX, 0.3, deadZ, '#f97316', 5.2);
         this.forEachDamageTarget((other, j) => {
           if (Math.hypot(other.x - deadX, other.z - deadZ) < 4.5) {
@@ -2781,6 +2862,7 @@ export class CursedRushEngine {
 
       if (wasBoss) {
         this.bossAlive = false;
+        this.duel.visible = false;
         this.hitstopTimer = 0.15;
         this.finishRun(true);
       }
@@ -3080,7 +3162,13 @@ export class CursedRushEngine {
       skillCooldowns: { ...this.skillCooldowns },
       domainCharge: this.domainCharge,
       domainActive: this.domainTimer > 0,
-      bossActive: this.bossAlive,
+      boss: this.bossAlive ? {
+        name: this.levelCfg.bossName[this.save.lang],
+        hp: Math.max(0, (this.enemies[0]?.hp ?? 0) / BOSS_HP),
+        phase: this.duel.phase,
+        cue: this.duel.cue,
+        danger: this.duel.lanes.length > 0,
+      } : null,
       canRevive: !this.reviveUsed,
     });
   }
