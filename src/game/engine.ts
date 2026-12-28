@@ -145,6 +145,18 @@ interface RingWaveEntity {
   maxScale: number;
 }
 
+interface DyingEnemyEntity {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+  spinZ: number;
+  spinY: number;
+  life: number;
+  maxLife: number;
+}
+
 interface GardenProp {
   group: THREE.Group;
   swayPhase: number;
@@ -289,6 +301,8 @@ export class CursedRushEngine {
   private bullets: BulletEntity[] = [];
   private particles: ParticleEntity[] = [];
   private rings: RingWaveEntity[] = [];
+  private dyingEnemies: DyingEnemyEntity[] = [];
+  private strafeVel = 0;
 
   // Simulation state
   private phase: GamePhase = 'menu';
@@ -1223,6 +1237,12 @@ export class CursedRushEngine {
     this.particles = [];
     for (const r of this.rings) this.scene.remove(r.mesh);
     this.rings = [];
+    for (const d of this.dyingEnemies) {
+      d.mesh.geometry.dispose();
+      d.mat.dispose();
+      this.scene.remove(d.mesh);
+    }
+    this.dyingEnemies = [];
   }
 
   private bindEvents(): void {
@@ -1350,6 +1370,8 @@ export class CursedRushEngine {
     }
     this.prevPlayerX = this.playerX;
     this.playerX = THREE.MathUtils.lerp(this.playerX, this.targetPlayerX, Math.min(1, dt * 16));
+    const instantVx = (this.playerX - this.prevPlayerX) / Math.max(0.001, dt);
+    this.strafeVel = THREE.MathUtils.lerp(this.strafeVel, instantVx, Math.min(1, dt * 12));
 
     const speedMult = (this.bossAlive ? 0.15 : this.domainTimer > 0 ? 1.15 : 1) * this.levelCfg.speedMult;
     this.animateGarden(dt * speedMult);
@@ -1447,6 +1469,7 @@ export class CursedRushEngine {
     this.updateGates(dt, speedMult);
     this.updateBarrels(dt, speedMult);
     this.updateEnemies(dt);
+    this.updateDyingEnemies(dt);
     this.updateParticles(dt);
     this.updateRings(dt);
     this.updateSquadInstances(this.animTime);
@@ -2299,6 +2322,7 @@ export class CursedRushEngine {
       const lungeMult = isLunging ? 1.24 : 1.0;
 
       // Unique movement per role: Runners weave fast in zigzags!
+      const prevEnX = en.x;
       if (en.kind === 'runner') {
         en.x = THREE.MathUtils.clamp(
           en.x + Math.sin(this.animTime * 6.5 + en.bobOffset) * 5.2 * dt * slow,
@@ -2310,6 +2334,7 @@ export class CursedRushEngine {
         const dx = this.playerX - en.x;
         en.x += THREE.MathUtils.clamp(dx, -pull, pull) * dt * slow;
       }
+      const enMoveX = (en.x - prevEnX) / Math.max(0.001, dt);
       en.z += en.speed * lungeMult * dt * slow * (this.domainTimer > 0 ? 0.42 : 1);
 
       // Unique Boss Attack Patterns & Witch Ranged Fireballs
@@ -2377,15 +2402,16 @@ export class CursedRushEngine {
 
       if (en.mesh && en.sprite && en.spriteMat) {
         en.mesh.position.set(en.x, 0, en.z);
-        en.sprite.position.y = en.baseH * 0.48 + hop * (en.isBoss ? 0.48 : 0.36);
+        const windup = en.attackTimer < 0.45 && en.freezeTimer <= 0 ? (0.45 - en.attackTimer) * 0.42 : 0;
+        en.sprite.position.y = en.baseH * 0.48 + hop * (en.isBoss ? 0.48 : 0.36) + windup * 0.5;
         if (en.hitFlash > 0) {
           en.sprite.scale.set(en.baseW * 1.24, en.baseH * 0.78, 1);
           en.spriteMat.color.setHex(0xffc2d4);
         } else {
-          en.sprite.scale.set(en.baseW * (1 - squash), en.baseH * (1 + squash), 1);
+          en.sprite.scale.set(en.baseW * (1 - squash + windup * 0.55), en.baseH * (1 + squash + windup * 0.55), 1);
           en.spriteMat.color.setHex(en.freezeTimer > 0 ? 0x7dd3fc : en.isBoss ? 0xffffff : 0xffd1dc);
         }
-        en.spriteMat.rotation = Math.sin(hopPhase * 0.5) * (en.isBoss ? 0.08 : 0.16);
+        en.spriteMat.rotation = Math.sin(hopPhase * 0.5) * (en.isBoss ? 0.1 : 0.18) - THREE.MathUtils.clamp(enMoveX * 0.04, -0.22, 0.22);
         if (en.isBoss && en.hpSprite) {
           updateLabelSprite(en.hpSprite, `${Math.max(0, Math.ceil(en.hp))}`, '#fecdd3', 'rgba(136, 19, 55, 0.9)');
         }
@@ -2395,8 +2421,14 @@ export class CursedRushEngine {
         if (idx < MAX_HORDE_MINIONS) {
           const sx = en.hitFlash > 0 ? 1.24 : 1 - squash;
           const sy = en.hitFlash > 0 ? 0.78 : 1 + squash;
+          const yawTurn = THREE.MathUtils.clamp(enMoveX * (en.kind === 'runner' ? 0.1 : 0.07), -0.55, 0.55);
+          const bankLean = -THREE.MathUtils.clamp(enMoveX * 0.045, -0.25, 0.25);
           this.dummy.position.set(en.x, en.baseH * 0.45 + hop * (isLunging ? 0.42 : 0.28), en.z);
-          this.dummy.rotation.set(-0.34, 0, Math.sin(hopPhase * 0.5) * (en.kind === 'runner' ? 0.26 : 0.14));
+          this.dummy.rotation.set(
+            -0.34 + (isLunging ? 0.12 : 0),
+            yawTurn,
+            Math.sin(hopPhase * 0.5) * (en.kind === 'runner' ? 0.26 : 0.14) + bankLean
+          );
           this.dummy.scale.set(sx, sy, 1);
           this.dummy.updateMatrix();
           inst.setMatrixAt(idx, this.dummy.matrix);
@@ -2463,6 +2495,7 @@ export class CursedRushEngine {
       const wasBomber = en.kind === 'bomber';
       const wasBoss = en.isBoss;
 
+      this.spawnDyingEnemy(en);
       this.spawnSparks(deadX, wasBoss ? 2.4 : 0.9, deadZ, wasBomber ? '#f97316' : sparkColor, wasBoss ? 32 : wasBomber ? 12 : 4);
       if (en.spriteMat) en.spriteMat.dispose();
       if (en.mesh) this.scene.remove(en.mesh);
@@ -2487,6 +2520,62 @@ export class CursedRushEngine {
       }
     } else {
       this.sound.playHit(false);
+    }
+  }
+
+  private spawnDyingEnemy(en: EnemyEntity): void {
+    if (this.dyingEnemies.length >= 36) return;
+    const tex =
+      en.kind === 'boss'
+        ? this.getBossTexture(this.levelCfg.bossSprite)
+        : en.kind === 'witch'
+          ? this.eliteTex
+          : this.hordeTextures[en.kind];
+    const geo = new THREE.PlaneGeometry(en.baseW, en.baseH);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.96,
+      alphaTest: 0.08,
+      side: THREE.DoubleSide,
+      color: 0xffd1e0,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(en.x, en.baseH * 0.48, en.z);
+    this.scene.add(mesh);
+    const sideDir = en.x >= this.playerX ? 1 : -1;
+    this.dyingEnemies.push({
+      mesh,
+      mat,
+      vx: sideDir * (3.2 + Math.random() * 4.5) + (Math.random() - 0.5) * 2.5,
+      vy: (en.isBoss ? 11.0 : 6.8) + Math.random() * 3.8,
+      vz: -(5.5 + Math.random() * 6.0),
+      spinZ: (Math.random() > 0.5 ? 1 : -1) * (9.5 + Math.random() * 7.5),
+      spinY: (Math.random() > 0.5 ? 1 : -1) * (6.0 + Math.random() * 6.0),
+      life: en.isBoss ? 0.85 : 0.52,
+      maxLife: en.isBoss ? 0.85 : 0.52,
+    });
+  }
+
+  private updateDyingEnemies(dt: number): void {
+    for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+      const d = this.dyingEnemies[i];
+      d.life -= dt;
+      d.vy -= 22 * dt;
+      d.mesh.position.x += d.vx * dt;
+      d.mesh.position.y = Math.max(0.2, d.mesh.position.y + d.vy * dt);
+      d.mesh.position.z += d.vz * dt;
+      d.mesh.rotation.z += d.spinZ * dt;
+      d.mesh.rotation.y += d.spinY * dt;
+      const ratio = Math.max(0, d.life / d.maxLife);
+      d.mat.opacity = ratio;
+      d.mesh.scale.setScalar(0.55 + ratio * 0.5);
+      if (d.life <= 0) {
+        d.mesh.geometry.dispose();
+        d.mat.dispose();
+        this.scene.remove(d.mesh);
+        this.dyingEnemies.splice(i, 1);
+      }
     }
   }
 
@@ -2562,9 +2651,11 @@ export class CursedRushEngine {
   private updateSquadInstances(t: number): void {
     const visible = Math.min(MAX_HEROES, Math.max(0, this.squadCount));
     const heroScale = visible <= 2 ? 1.32 : 1.18;
-    const strafeTilt = THREE.MathUtils.clamp((this.prevPlayerX - this.playerX) * 2.0, -0.24, 0.24);
+    const strafeTilt = THREE.MathUtils.clamp(-this.strafeVel * 0.028, -0.28, 0.28);
+    const strafeYaw = THREE.MathUtils.clamp(-this.strafeVel * 0.048, -0.46, 0.46);
     const recoil = this.castPulse * 0.09;
     const dashOffsetZ = -this.dashLunge * 1.4;
+    const skillPitch = -0.34 - this.dashLunge * 0.26 - this.castPulse * 0.09;
 
     const counts = [0, 0, 0];
 
@@ -2575,8 +2666,9 @@ export class CursedRushEngine {
       const { ox, oz } = this.getSquadOffset(i, visible);
       const stride = t * 13.0 + i * 1.1;
       const hop = Math.abs(Math.sin(stride));
-      const waddle = Math.sin(stride) * 0.1;
+      const waddle = Math.sin(stride) * 0.11;
       const squash = Math.cos(stride * 2) * 0.065;
+      const idleLookY = this.phase === 'menu' ? Math.sin(t * 1.6 + i * 1.1) * 0.26 : Math.sin(stride * 0.5) * 0.12;
 
       const wx = THREE.MathUtils.clamp(this.playerX + ox, -ROAD_HALF_WIDTH + 0.75, ROAD_HALF_WIDTH - 0.75);
       const wz = PLAYER_Z + oz + dashOffsetZ;
@@ -2586,8 +2678,8 @@ export class CursedRushEngine {
 
       this.dummy.position.set(wx, 0.94 * heroScale + hop * 0.24, wz);
       this.dummy.rotation.set(
-        -0.34,
-        isSpinningKatana ? this.katanaSpinAngle + i : 0,
+        skillPitch,
+        isSpinningKatana ? this.katanaSpinAngle + i : strafeYaw + idleLookY,
         isSpinningKatana ? 0 : strafeTilt + waddle
       );
       const cls = this.heroIdToInstIdx(memberId);

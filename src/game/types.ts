@@ -37,6 +37,7 @@ export interface HeroDef {
   id: HeroId;
   sprite: string;
   previewSprite: string;
+  previewVideo?: string;
   accent: string;
   name: Record<Lang, string>;
   role: Record<Lang, string>;
@@ -49,7 +50,8 @@ export const HERO_DEFS: HeroDef[] = [
   {
     id: 'katana',
     sprite: './art/ally_katana.png',
-    previewSprite: './art/menu_hero.png',
+    previewSprite: './art/portrait_katana.png',
+    previewVideo: './video/hero_katana.mp4',
     accent: '#38bdf8',
     name: { zh: '樱刃 · 凛', en: 'Rin · Katana' },
     role: { zh: '近战旋风 · 斩弹', en: 'Melee Spin · Deflect' },
@@ -63,7 +65,8 @@ export const HERO_DEFS: HeroDef[] = [
   {
     id: 'mage',
     sprite: './art/ally_mage.png',
-    previewSprite: './art/ally_mage.png',
+    previewSprite: './art/portrait_mage.png',
+    previewVideo: './video/hero_mage.mp4',
     accent: '#fbbf24',
     name: { zh: '灵巫 · 雪', en: 'Yuki · Miko' },
     role: { zh: '远程法术 · 爆裂', en: 'Ranged Magic · AoE' },
@@ -77,7 +80,8 @@ export const HERO_DEFS: HeroDef[] = [
   {
     id: 'ninja',
     sprite: './art/ally_ninja.png',
-    previewSprite: './art/ally_ninja.png',
+    previewSprite: './art/portrait_ninja.png',
+    previewVideo: './video/hero_ninja.mp4',
     accent: '#c084fc',
     name: { zh: '影刃 · 紫', en: 'Murasaki · Fan' },
     role: { zh: '扇形连射 · 急速', en: 'Fan Volley · Speed' },

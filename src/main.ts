@@ -1,6 +1,7 @@
 import './style.css';
 import { RewardedAdService } from './game/ads';
 import { CursedRushEngine, type HudSnapshot } from './game/engine';
+import { MenuHeroStage } from './game/heroStage';
 import { LEVELS, getLevelConfig } from './game/levels';
 import { getUpgradeLevel, loadSave, persistSave } from './game/storage';
 import {
@@ -56,6 +57,12 @@ const overlayDojo = $('overlay-dojo');
 const overlayCards = $('overlay-cards');
 const overlayPause = $('overlay-pause');
 const overlayEnd = $('overlay-end');
+
+const heroStage = new MenuHeroStage(
+  $<HTMLCanvasElement>('menu-hero-canvas'),
+  $('menu-hero-stage'),
+  $('hero-glow-aura')
+);
 
 const engine = new CursedRushEngine(canvas, save, {
   onHudUpdate: updateHud,
@@ -173,8 +180,7 @@ function applyLang(lang: Lang): void {
 
 function refreshChampionPreview(): void {
   const hero = HERO_DEFS.find((h) => h.id === save.selectedHero) ?? HERO_DEFS[0];
-  const img = $<HTMLImageElement>('menu-hero-img');
-  img.src = hero.previewSprite;
+  heroStage.setHero(hero);
   const lv = save.heroLevels[hero.id] ?? 1;
   $('champ-name').textContent = `${hero.name[save.lang]} Lv.${lv}`;
   $('champ-role').textContent = hero.role[save.lang];
@@ -261,6 +267,7 @@ function updateHud(snap: HudSnapshot): void {
   hudTop.classList.toggle('hidden', snap.phase === 'menu');
   hudBottom.classList.toggle('hidden', snap.phase === 'menu');
   overlayMenu.classList.toggle('hidden', snap.phase !== 'menu');
+  heroStage.setVisible(snap.phase === 'menu');
   overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
   overlayCards.classList.toggle('hidden', snap.phase !== 'cards');
   overlayEnd.classList.toggle('hidden', snap.phase !== 'victory' && snap.phase !== 'defeat');
@@ -598,7 +605,9 @@ window.addEventListener('keydown', unlockMenuAudio);
   const assets = [
     './art/splash_bg.jpg',
     './art/menu_bg.jpg',
-    './art/menu_hero.png',
+    './art/portrait_katana.png',
+    './art/portrait_mage.png',
+    './art/portrait_ninja.png',
     './art/ally_katana.png',
     './art/ally_mage.png',
     './art/ally_ninja.png',
