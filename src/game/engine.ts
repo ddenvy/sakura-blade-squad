@@ -6,10 +6,14 @@ import {
   createDomainCircleTexture,
   createGateTexture,
   createLabelSprite,
+  createRiverTexture,
   createRoadTexture,
+  createTerrainTexture,
   updateGateTexture,
   updateLabelSprite,
+  updateRiverTexture,
   updateRoadTexture,
+  updateTerrainTexture,
 } from './textures';
 import {
   CARD_DEFS,
@@ -236,10 +240,14 @@ export class CursedRushEngine {
   private hordeTextures: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.Texture>;
   private eliteTex: THREE.Texture;
   private bossTexCache = new Map<string, THREE.Texture>();
+  private skyTexCache = new Map<string, THREE.Texture>();
+  private propTexCache = new Map<string, THREE.Texture>();
   private relicTex: THREE.Texture;
   private skyTex: THREE.Texture;
 
   private roadTex: THREE.CanvasTexture;
+  private terrainTex: THREE.CanvasTexture;
+  private riverTex: THREE.CanvasTexture;
   private skyMesh!: THREE.Mesh;
   private skyMat!: THREE.MeshBasicMaterial;
   private dynamicSkyTex: THREE.Texture | null = null;
@@ -439,6 +447,8 @@ export class CursedRushEngine {
     };
 
     this.roadTex = createRoadTexture(this.levelCfg);
+    this.terrainTex = createTerrainTexture(this.levelCfg);
+    this.riverTex = createRiverTexture(this.levelCfg);
     this.scene.add(this.envPropsGroup);
     this.buildGardenEnvironment();
     this.buildFallingPetals();
@@ -636,42 +646,55 @@ export class CursedRushEngine {
   }
 
   private buildGardenEnvironment(): void {
-    this.skyMat = new THREE.MeshBasicMaterial({ map: this.skyTex, fog: false, depthWrite: false });
-    this.skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(156, 88), this.skyMat);
-    this.skyMesh.position.set(0, 26, -102);
+    // Curved panoramic anime horizon backdrop (wraps seamlessly around the entire sky!)
+    this.skyMat = new THREE.MeshBasicMaterial({
+      map: this.skyTex,
+      fog: false,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const skyGeo = new THREE.CylinderGeometry(122, 122, 92, 32, 1, true, Math.PI * 0.56, Math.PI * 0.88);
+    skyGeo.scale(-1, 1, 1);
+    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
+    this.skyMesh.position.set(0, 34, 16);
     this.scene.add(this.skyMesh);
 
     const road = new THREE.Mesh(
       new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 136),
-      new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.78, metalness: 0.08 })
+      new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.72, metalness: 0.08 })
     );
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, 0, -40);
     this.scene.add(road);
 
-    this.railMat = new THREE.MeshStandardMaterial({ color: '#d9534f', roughness: 0.55 });
+    this.railMat = new THREE.MeshStandardMaterial({ color: '#d9534f', roughness: 0.45 });
     for (const side of [-1, 1]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 136), this.railMat);
-      rail.position.set(side * (ROAD_HALF_WIDTH + 0.14), 0.21, -40);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 136), this.railMat);
+      rail.position.set(side * (ROAD_HALF_WIDTH + 0.16), 0.22, -40);
       this.scene.add(rail);
     }
 
-    this.grassMat = new THREE.MeshStandardMaterial({ color: '#78cf68', roughness: 0.9 });
+    this.grassMat = new THREE.MeshStandardMaterial({
+      map: this.terrainTex,
+      color: '#ffffff',
+      roughness: 0.85,
+    });
     const grass = new THREE.Mesh(new THREE.PlaneGeometry(190, 180), this.grassMat);
     grass.rotation.x = -Math.PI / 2;
     grass.position.set(0, -0.06, -45);
     this.scene.add(grass);
 
     this.riverMat = new THREE.MeshStandardMaterial({
-      color: '#67d8e8',
+      map: this.riverTex,
+      color: '#ffffff',
       emissive: '#38bdf8',
-      emissiveIntensity: 0.22,
-      roughness: 0.2,
+      emissiveIntensity: 0.28,
+      roughness: 0.18,
     });
     for (const side of [-1, 1]) {
-      const pond = new THREE.Mesh(new THREE.PlaneGeometry(16, 150), this.riverMat);
+      const pond = new THREE.Mesh(new THREE.PlaneGeometry(15, 155), this.riverMat);
       pond.rotation.x = -Math.PI / 2;
-      pond.position.set(side * 20, -0.02, -40);
+      pond.position.set(side * 19.5, -0.02, -40);
       this.scene.add(pond);
     }
 
@@ -725,167 +748,159 @@ export class CursedRushEngine {
     const cfg = getLevelConfig(stage);
     this.levelCfg = cfg;
 
-    // Update sky backdrop (custom painted art for Lv1 & Lv7, bespoke procedural anime sky for all others)
+    // Update sky backdrop: every single level 1..10 uses bespoke hand-painted anime art!
     if (this.dynamicSkyTex) {
       this.dynamicSkyTex.dispose();
       this.dynamicSkyTex = null;
     }
     if (cfg.customSkyUrl) {
-      this.skyMat.map = this.loadArtTexture(cfg.customSkyUrl);
+      let cached = this.skyTexCache.get(cfg.customSkyUrl);
+      if (!cached) {
+        cached = this.loadArtTexture(cfg.customSkyUrl);
+        this.skyTexCache.set(cfg.customSkyUrl, cached);
+      }
+      this.skyMat.map = cached;
     } else {
       this.dynamicSkyTex = createBiomeSkyTexture(cfg);
       this.skyMat.map = this.dynamicSkyTex;
     }
     this.skyMat.needsUpdate = true;
 
-    // Update road, fog, lights, rivers, torii
+    // Update lush anime road, scrolling side terrain, sparkling rivers, lighting & crisp vibrant fog
     updateRoadTexture(this.roadTex, cfg);
+    updateTerrainTexture(this.terrainTex, cfg);
+    updateRiverTexture(this.riverTex, cfg);
     this.scene.background = new THREE.Color(cfg.fogColor);
     this.fog.color.set(cfg.fogColor);
-    this.fog.density = cfg.fogDensity;
+    this.fog.density = cfg.fogDensity * 0.65;
     this.ambientLight.color.set(cfg.ambientColor);
-    this.ambientLight.intensity = cfg.ambientIntensity;
+    this.ambientLight.intensity = cfg.ambientIntensity * 1.12;
     this.dirLight.color.set(cfg.dirColor);
-    this.grassMat.color.set(cfg.grassColor);
-    this.riverMat.color.set(cfg.riverColor);
+    this.grassMat.color.set('#ffffff');
+    this.riverMat.color.set('#ffffff');
     this.riverMat.emissive.set(cfg.riverEmissive);
-    this.riverMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.95 : cfg.propStyle === 'void' ? 0.55 : 0.2;
+    this.riverMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.85 : cfg.propStyle === 'void' || cfg.propStyle === 'neon' ? 0.45 : 0.22;
     this.railMat.color.set(cfg.toriiColor);
     this.toriiMat.color.set(cfg.toriiColor);
-    this.toriiMat.emissive.set(cfg.propStyle === 'hell' ? '#ff2a00' : '#000000');
-    this.toriiMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.45 : 0;
+    this.toriiMat.emissive.set(cfg.propStyle === 'hell' ? '#ff2a00' : cfg.propStyle === 'neon' ? '#e11d48' : '#000000');
+    this.toriiMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.5 : cfg.propStyle === 'neon' ? 0.35 : 0;
     this.lanternMat.emissive.set(cfg.lanternColor);
 
-    // Recolor fluttering petals / embers / snow
+    // Recolor fluttering petals / fireflies / embers / snow
     this.petals.forEach((p, idx) => {
       (p.mesh.material as THREE.MeshBasicMaterial).color.set(cfg.petalColors[idx % cfg.petalColors.length]);
-      p.vy = cfg.propStyle === 'hell' || cfg.propStyle === 'void' ? 1.4 + Math.random() * 1.2 : -1.1 - Math.random() * 0.9;
+      p.vy = cfg.propStyle === 'hell' || cfg.propStyle === 'void' ? 1.5 + Math.random() * 1.4 : -1.1 - Math.random() * 0.9;
     });
 
-    // Rebuild flanking 3D biome props (Sakura / Bamboo / Snow / Neon / Cloud / Void / HELL!)
+    // Rebuild flanking 2-row hand-painted anime roadside props!
     while (this.envPropsGroup.children.length > 0) {
       this.envPropsGroup.remove(this.envPropsGroup.children[0]);
     }
     this.gardenProps = [];
 
-    const trunkMat = new THREE.MeshStandardMaterial({ color: cfg.trunkColor, roughness: 0.8 });
-    const canopyMats = cfg.canopyColors.map(
-      (col) =>
-        new THREE.MeshStandardMaterial({
-          color: col,
-          emissive: cfg.propStyle === 'hell' || cfg.propStyle === 'void' || cfg.propStyle === 'neon' ? col : '#000000',
-          emissiveIntensity: cfg.propStyle === 'hell' ? 0.65 : cfg.propStyle === 'void' || cfg.propStyle === 'neon' ? 0.4 : 0,
-          roughness: 0.65,
-        })
-    );
+    let propTex = this.propTexCache.get(cfg.propSprite);
+    const propCards: THREE.Mesh[] = [];
+    const applyPropAspect = (imgW: number, imgH: number) => {
+      const aspect = Math.max(0.42, Math.min(1.45, imgW / Math.max(1, imgH)));
+      for (const m of propCards) {
+        const flip = m.userData.flip as number;
+        const baseH = m.userData.baseH as number;
+        m.scale.set(flip * baseH * aspect, baseH, 1);
+      }
+    };
+    if (!propTex) {
+      propTex = this.texLoader.load(cfg.propSprite, (loaded) => {
+        if (loaded.image && loaded.image.width) {
+          applyPropAspect(loaded.image.width, loaded.image.height);
+        }
+      });
+      propTex.colorSpace = THREE.SRGBColorSpace;
+      propTex.minFilter = THREE.LinearMipmapLinearFilter;
+      propTex.magFilter = THREE.LinearFilter;
+      this.propTexCache.set(cfg.propSprite, propTex);
+    }
 
-    for (let i = 0; i < 24; i++) {
+    const propTint =
+      cfg.id === 2
+        ? '#ffe2cc'
+        : cfg.id === 4
+          ? '#a5d8ff'
+          : '#ffffff';
+
+    const cardGeo = new THREE.PlaneGeometry(1, 1);
+    const propMat = new THREE.MeshBasicMaterial({
+      map: propTex,
+      color: propTint,
+      transparent: true,
+      alphaTest: 0.22,
+      side: THREE.DoubleSide,
+    });
+
+    const loadedImg = propTex.image as { width?: number; height?: number } | undefined;
+    const initAspect =
+      loadedImg && loadedImg.width && loadedImg.height
+        ? Math.max(0.42, Math.min(1.45, loadedImg.width / loadedImg.height))
+        : 0.92;
+
+    // 32 lush painted anime props arranged in 2 layered parallax rows on both sides of the shrine road!
+    for (let i = 0; i < 32; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const z = -98 + Math.floor(i / 2) * 10.5;
+      const isOuter = i % 4 >= 2;
+      const rowIdx = Math.floor(i / 2);
+      const z = -104 + rowIdx * 8.0 + (isOuter ? 2.4 : 0);
       const prop = new THREE.Group();
 
-      if (cfg.propStyle === 'hell') {
-        // MAGICAL HELL: jagged obsidian demon spikes + glowing magma crystal core + flame braziers!
-        const spike = new THREE.Mesh(new THREE.ConeGeometry(1.1, 7.5, 5), trunkMat);
-        spike.position.y = 3.7;
-        spike.rotation.z = side * -0.18;
-        const subSpike = new THREE.Mesh(new THREE.ConeGeometry(0.65, 4.2, 5), trunkMat);
-        subSpike.position.set(side * -0.9, 2.0, 0.5);
-        subSpike.rotation.z = side * 0.25;
-        const flameOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), canopyMats[i % canopyMats.length]);
-        flameOrb.position.set(0, 6.4, 0);
-        prop.add(spike, subSpike, flameOrb);
-      } else if (cfg.propStyle === 'void') {
-        // Floating purple arcane crystals
-        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.6, 0), canopyMats[i % canopyMats.length]);
-        crystal.scale.set(0.75, 2.2, 0.75);
-        crystal.position.y = 3.6 + (i % 3) * 0.7;
-        prop.add(crystal);
-      } else if (cfg.propStyle === 'bamboo') {
-        // Tall swaying emerald bamboo stalks
-        for (let b = 0; b < 3; b++) {
-          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 8.5, 7), trunkMat);
-          stalk.position.set((b - 1) * 0.75, 4.2, (b % 2) * 0.4);
-          prop.add(stalk);
-        }
-        const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6, 1), canopyMats[i % canopyMats.length]);
-        tuft.position.set(0, 7.8, 0);
-        tuft.scale.set(1.2, 0.7, 1.2);
-        prop.add(tuft);
-      } else if (cfg.propStyle === 'snow') {
-        // Frosted crystalline pine trees
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 2.6, 7), trunkMat);
-        trunk.position.y = 1.3;
-        const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.4, 7), canopyMats[0]);
-        c1.position.y = 3.3;
-        const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.8, 7), canopyMats[1]);
-        c2.position.y = 5.2;
-        prop.add(trunk, c1, c2);
-      } else if (cfg.propStyle === 'neon') {
-        // Cyber-Tokyo neon skyscrapers
-        const bh = 10 + (i % 4) * 5;
-        const tower = new THREE.Mesh(new THREE.BoxGeometry(3.4, bh, 3.4), trunkMat);
-        tower.position.y = bh / 2;
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.45, 3.55), canopyMats[i % canopyMats.length]);
-        strip.position.y = bh - 1.2;
-        prop.add(tower, strip);
-      } else if (cfg.propStyle === 'cloud') {
-        // Golden celestial pillars + fluffy cloud puffs
-        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 5.5, 10), trunkMat);
-        pillar.position.y = 2.75;
-        const cloud = new THREE.Mesh(new THREE.IcosahedronGeometry(1.9, 1), canopyMats[i % canopyMats.length]);
-        cloud.position.y = 5.6;
-        cloud.scale.set(1.3, 0.75, 1.1);
-        prop.add(pillar, cloud);
-      } else {
-        // Blooming Sakura / Peach / Autumn Maple Trees
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 3.6, 8), trunkMat);
-        trunk.position.y = 1.8;
-        prop.add(trunk);
-        const offsets = [
-          [0, 4.3, 0, 2.2],
-          [-1.3, 3.7, 0.5, 1.55],
-          [1.35, 3.8, -0.4, 1.65],
-          [0.2, 4.9, 0.9, 1.45],
-        ];
-        offsets.forEach(([cx, cy, cz, r], idx) => {
-          const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), canopyMats[(i + idx) % canopyMats.length]);
-          puff.position.set(cx, cy, cz);
-          puff.scale.set(1.08, 0.86, 1.05);
-          prop.add(puff);
-        });
-      }
+      const baseH = isOuter ? 10.2 + (i % 3) * 1.4 : 7.6 + (i % 3) * 1.05;
+      const flip = ((i + (side > 0 ? 1 : 0)) % 2 === 0 ? 1 : -1);
 
-      const sc = 0.85 + (i % 3) * 0.18;
-      prop.scale.setScalar(sc);
-      prop.position.set(side * (ROAD_HALF_WIDTH + 3.0 + (i % 3) * 1.4), 0, z);
+      const card = new THREE.Mesh(cardGeo, propMat);
+      card.userData.flip = flip;
+      card.userData.baseH = baseH;
+      card.scale.set(flip * baseH * initAspect, baseH, 1);
+      card.position.y = baseH * 0.48;
+      // Gently angle props slightly toward the road center for lush 3D parallax depth
+      card.rotation.y = side * -0.18;
+      prop.add(card);
+      propCards.push(card);
+
+      // Soft ground shadow anchor beneath each painted tree/spire
+      const sh = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+      sh.rotation.x = -Math.PI / 2;
+      sh.position.y = 0.03;
+      sh.scale.setScalar(isOuter ? 4.2 : 3.2);
+      prop.add(sh);
+
+      const distX = isOuter
+        ? ROAD_HALF_WIDTH + 7.2 + (i % 3) * 1.6
+        : ROAD_HALF_WIDTH + 3.2 + (i % 2) * 1.25;
+      prop.position.set(side * distX, 0, z);
       this.envPropsGroup.add(prop);
       this.gardenProps.push({
         group: prop,
-        swayPhase: i * 0.9,
-        swayAmp: cfg.propStyle === 'neon' ? 0.0 : cfg.propStyle === 'hell' ? 0.025 : 0.05,
+        swayPhase: i * 0.85,
+        swayAmp: cfg.propStyle === 'neon' ? 0.0 : cfg.propStyle === 'hell' ? 0.018 : 0.038,
       });
     }
   }
 
   private buildFallingPetals(): void {
-    const petalGeo = new THREE.PlaneGeometry(0.32, 0.2);
+    const petalGeo = new THREE.PlaneGeometry(0.42, 0.26);
     const petalMats = [
-      new THREE.MeshBasicMaterial({ color: '#ffb7d5', side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
-      new THREE.MeshBasicMaterial({ color: '#ffd9e8', side: THREE.DoubleSide, transparent: true, opacity: 0.88 }),
-      new THREE.MeshBasicMaterial({ color: '#ff96c0', side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+      new THREE.MeshBasicMaterial({ color: '#ffb7d5', side: THREE.DoubleSide, transparent: true, opacity: 0.94 }),
+      new THREE.MeshBasicMaterial({ color: '#ffd9e8', side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+      new THREE.MeshBasicMaterial({ color: '#ff96c0', side: THREE.DoubleSide, transparent: true, opacity: 0.88 }),
     ];
 
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 105; i++) {
       const mesh = new THREE.Mesh(petalGeo, petalMats[i % petalMats.length]);
-      mesh.position.set((Math.random() - 0.5) * 24, 1 + Math.random() * 14, -45 + Math.random() * 68);
+      mesh.position.set((Math.random() - 0.5) * 28, 1 + Math.random() * 15, -48 + Math.random() * 72);
       mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
       this.scene.add(mesh);
       this.petals.push({
         mesh,
-        vx: -1.6 - Math.random() * 1.4,
+        vx: -1.6 - Math.random() * 1.5,
         vy: -1.1 - Math.random() * 0.9,
-        vz: 2.5 + Math.random() * 2.5,
+        vz: 2.6 + Math.random() * 2.6,
         spinX: 1.5 + Math.random() * 2.5,
         spinY: 1.2 + Math.random() * 2.2,
         phase: Math.random() * Math.PI * 2,
@@ -1535,6 +1550,8 @@ export class CursedRushEngine {
 
   private animateGarden(dt: number): void {
     this.roadTex.offset.y -= dt * 0.9;
+    this.terrainTex.offset.y -= dt * 0.68;
+    this.riverTex.offset.y -= dt * 1.15;
 
     for (const item of this.toriiGroup) {
       item.group.position.z += RUN_SCROLL_SPEED * dt;

@@ -36,6 +36,7 @@ export interface LevelConfig {
   trunkColor: string;
   petalColors: string[];
   propStyle: PropStyle;
+  propSprite: string;
   customSkyUrl?: string;
 }
 
@@ -72,6 +73,7 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#7c4d3a',
     petalColors: ['#ffb7d5', '#ffd9e8', '#ff96c0'],
     propStyle: 'sakura',
+    propSprite: './art/prop_sakura.png',
     customSkyUrl: './art/sakura_sky.jpg',
   },
   {
@@ -106,6 +108,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#6b3e2e',
     petalColors: ['#ffb570', '#ff9ebb', '#fde68a'],
     propStyle: 'sakura',
+    propSprite: './art/prop_sakura.png',
+    customSkyUrl: './art/sky_02.jpg',
   },
   {
     id: 3,
@@ -139,6 +143,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#166534',
     petalColors: ['#86efac', '#bef264', '#d9f99d'],
     propStyle: 'bamboo',
+    propSprite: './art/prop_bamboo.png',
+    customSkyUrl: './art/sky_03.jpg',
   },
   {
     id: 4,
@@ -172,6 +178,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#312e81',
     petalColors: ['#7dd3fc', '#f9a8d4', '#e0f2fe'],
     propStyle: 'sakura',
+    propSprite: './art/prop_sakura.png',
+    customSkyUrl: './art/sky_04.jpg',
   },
   {
     id: 5,
@@ -205,6 +213,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#5c2d16',
     petalColors: ['#ef4444', '#fb923c', '#facc15'],
     propStyle: 'sakura',
+    propSprite: './art/prop_maple.png',
+    customSkyUrl: './art/sky_05.jpg',
   },
   {
     id: 6,
@@ -238,6 +248,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#475569',
     petalColors: ['#ffffff', '#bae6fd', '#e0e7ff'],
     propStyle: 'snow',
+    propSprite: './art/prop_snow.png',
+    customSkyUrl: './art/sky_06.jpg',
   },
   {
     id: 7,
@@ -271,6 +283,7 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#1e1b4b',
     petalColors: ['#38bdf8', '#e879f9', '#fb7185'],
     propStyle: 'neon',
+    propSprite: './art/prop_neon.png',
     customSkyUrl: './art/shibuya_sky.jpg',
   },
   {
@@ -305,6 +318,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#d97706',
     petalColors: ['#fde047', '#ffffff', '#93c5fd'],
     propStyle: 'cloud',
+    propSprite: './art/prop_cloud.png',
+    customSkyUrl: './art/sky_08.jpg',
   },
   {
     id: 9,
@@ -338,6 +353,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#1e1b4b',
     petalColors: ['#e879f9', '#a855f7', '#38bdf8'],
     propStyle: 'void',
+    propSprite: './art/prop_void.png',
+    customSkyUrl: './art/sky_09.jpg',
   },
   {
     id: 10,
@@ -371,6 +388,8 @@ export const LEVELS: LevelConfig[] = [
     trunkColor: '#18181b',
     petalColors: ['#ff4500', '#fbbf24', '#fb7185'],
     propStyle: 'hell',
+    propSprite: './art/prop_hell.png',
+    customSkyUrl: './art/sky_10.jpg',
   },
 ];
 

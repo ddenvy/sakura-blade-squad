@@ -1,6 +1,174 @@
 import * as THREE from 'three';
 import type { LevelConfig } from './levels';
 
+export function createTerrainTexture(cfg?: LevelConfig): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  drawBiomeTerrain(ctx, cfg);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(10, 10);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function updateTerrainTexture(tex: THREE.CanvasTexture, cfg: LevelConfig): void {
+  const c = tex.image as HTMLCanvasElement;
+  const ctx = c.getContext('2d')!;
+  drawBiomeTerrain(ctx, cfg);
+  tex.needsUpdate = true;
+}
+
+function drawBiomeTerrain(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): void {
+  const base = cfg?.grassColor ?? '#78cf68';
+  const style = cfg?.propStyle ?? 'sakura';
+  const petals = cfg?.petalColors ?? ['#ffb7d5', '#ffd9e8', '#fff5b8'];
+  const canopies = cfg?.canopyColors ?? ['#ffb3d1', '#ff8fb8'];
+
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Painterly anime brush blotches for rich depth
+  for (let i = 0; i < 65; i++) {
+    const x = (i * 97) % 512;
+    const y = (i * 151) % 512;
+    const r = 24 + (i % 4) * 18;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.12)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, r * 1.3, r * 0.85, (i % 6) * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (style === 'hell') {
+    // Glowing lava cracks across obsidian hell crust
+    ctx.strokeStyle = '#ff4500';
+    ctx.shadowColor = '#ff7b00';
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 12; i++) {
+      ctx.beginPath();
+      let x = (i * 83) % 512;
+      let y = (i * 119) % 512;
+      ctx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += ((i + s) % 2 === 0 ? 1 : -1) * (32 + (s * 17) % 45);
+        y += 38 + (i * 7) % 35;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+  } else if (style === 'neon') {
+    // Cyber-Tokyo neon grid & rain-slicked reflections
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 2;
+    for (let p = 0; p < 512; p += 64) {
+      ctx.beginPath();
+      ctx.moveTo(p, 0);
+      ctx.lineTo(p, 512);
+      ctx.moveTo(0, p);
+      ctx.lineTo(512, p);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 24; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(232, 121, 249, 0.35)' : 'rgba(56, 189, 248, 0.35)';
+      ctx.fillRect((i * 71) % 480, (i * 113) % 480, 36, 8);
+    }
+  } else if (style === 'void') {
+    // Swirling starlight nebula & arcane rings
+    ctx.strokeStyle = 'rgba(217, 70, 239, 0.45)';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.arc((i * 137) % 460 + 26, (i * 179) % 460 + 26, 26 + (i % 3) * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 70; i++) {
+      ctx.fillStyle = petals[i % petals.length];
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      ctx.arc((i * 73) % 512, (i * 131) % 512, 1.5 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  } else if (style === 'cloud') {
+    // Fluffy golden-lit clouds
+    for (let i = 0; i < 28; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.65)' : 'rgba(254, 240, 138, 0.42)';
+      ctx.beginPath();
+      ctx.arc((i * 67) % 512, (i * 97) % 512, 32 + (i % 4) * 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    // Lush anime meadow tufts, colorful wildflowers, maple leaves or snowflakes!
+    for (let i = 0; i < 90; i++) {
+      const x = (i * 61 + 17) % 512;
+      const y = (i * 103 + 29) % 512;
+      ctx.fillStyle = i % 3 === 0 ? canopies[i % canopies.length] : petals[i % petals.length];
+      ctx.globalAlpha = style === 'snow' ? 0.85 : 0.78;
+      ctx.beginPath();
+      ctx.ellipse(x, y, 6 + (i % 4) * 2, 3.5 + (i % 3), (i * 0.7) % Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+export function createRiverTexture(cfg?: LevelConfig): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  drawBiomeRiver(ctx, cfg);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 8);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function updateRiverTexture(tex: THREE.CanvasTexture, cfg: LevelConfig): void {
+  const c = tex.image as HTMLCanvasElement;
+  const ctx = c.getContext('2d')!;
+  drawBiomeRiver(ctx, cfg);
+  tex.needsUpdate = true;
+}
+
+function drawBiomeRiver(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): void {
+  const base = cfg?.riverColor ?? '#67d8e8';
+  const glow = cfg?.riverEmissive ?? '#38bdf8';
+  const style = cfg?.propStyle ?? 'sakura';
+  const petals = cfg?.petalColors ?? ['#ffb7d5', '#ffffff'];
+
+  const grad = ctx.createLinearGradient(0, 0, 256, 0);
+  grad.addColorStop(0, glow);
+  grad.addColorStop(0.5, base);
+  grad.addColorStop(1, glow);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 512);
+
+  // Sparkling anime water ripples / molten magma currents
+  for (let i = 0; i < 36; i++) {
+    const x = (i * 53) % 210 + 20;
+    const y = (i * 89) % 490 + 10;
+    ctx.fillStyle = style === 'hell' ? 'rgba(255, 235, 120, 0.72)' : 'rgba(255, 255, 255, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 22 + (i % 3) * 10, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Floating sakura petals / embers
+  for (let i = 0; i < 18; i++) {
+    ctx.fillStyle = petals[i % petals.length];
+    ctx.beginPath();
+    ctx.arc((i * 47) % 230 + 12, (i * 71) % 490 + 10, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 export function createRoadTexture(cfg?: LevelConfig): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
@@ -36,11 +204,22 @@ function drawBiomeRoad(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): void {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
-  // Flagstones / obsidian cracks
-  ctx.strokeStyle = style === 'hell' ? 'rgba(255, 69, 0, 0.72)' : style === 'void' ? 'rgba(232, 121, 249, 0.45)' : 'rgba(100, 90, 80, 0.25)';
+  // Flagstones / ornate anime temple stepping stones with luminous bevels
+  const lineCol =
+    style === 'hell'
+      ? 'rgba(255, 80, 0, 0.85)'
+      : style === 'void'
+        ? 'rgba(232, 121, 249, 0.6)'
+        : style === 'neon'
+          ? 'rgba(56, 189, 248, 0.55)'
+          : 'rgba(110, 82, 74, 0.28)';
+  ctx.strokeStyle = lineCol;
   ctx.lineWidth = style === 'hell' ? 5 : 4;
   for (let row = 0; row < 4; row++) {
     const y = row * 128;
+    // Soft highlight bevel under each stone seam
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(42, y + 3, 428, 7);
     ctx.beginPath();
     ctx.moveTo(40, y);
     ctx.lineTo(472, y);
@@ -57,46 +236,53 @@ function drawBiomeRoad(ctx: CanvasRenderingContext2D, cfg?: LevelConfig): void {
   // Hell molten lava veins glowing through cracked basalt!
   if (style === 'hell') {
     ctx.strokeStyle = '#ff6b00';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 7; i++) {
+    ctx.shadowColor = '#ff2a00';
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 3.5;
+    for (let i = 0; i < 8; i++) {
       ctx.beginPath();
-      let cx = 60 + Math.random() * 390;
-      let cy = Math.random() * 512;
+      let cx = 60 + (i * 53) % 390;
+      let cy = (i * 71) % 512;
       ctx.moveTo(cx, cy);
       for (let s = 0; s < 4; s++) {
-        cx += (Math.random() - 0.5) * 90;
-        cy += (Math.random() - 0.5) * 90;
+        cx += ((i + s) % 2 === 0 ? 1 : -1) * 42;
+        cy += 48;
         ctx.lineTo(cx, cy);
       }
       ctx.stroke();
     }
+    ctx.shadowBlur = 0;
   }
 
-  // Side borders (grass / neon / lava / gold)
+  // Ornate colorful side curbs + golden trim line
   ctx.fillStyle = edge;
-  ctx.fillRect(0, 0, 32, 512);
-  ctx.fillRect(480, 0, 32, 512);
+  ctx.fillRect(0, 0, 34, 512);
+  ctx.fillRect(478, 0, 34, 512);
+  ctx.fillStyle = cfg?.lanternColor ?? '#fde047';
+  ctx.fillRect(34, 0, 6, 512);
+  ctx.fillRect(472, 0, 6, 512);
 
-  // Scattered petals / embers / crystals
-  for (let i = 0; i < 48; i++) {
-    const x = 44 + Math.random() * 424;
-    const y = Math.random() * 512;
+  // Scattered vivid petals / embers / crystals
+  for (let i = 0; i < 64; i++) {
+    const x = 44 + (i * 67) % 424;
+    const y = (i * 97) % 512;
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(Math.random() * Math.PI * 2);
+    ctx.rotate((i * 1.1) % (Math.PI * 2));
     ctx.fillStyle = petals[i % petals.length];
-    ctx.globalAlpha = 0.78;
+    ctx.globalAlpha = 0.86;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 5.5, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 6.5, 3.6, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
   ctx.globalAlpha = 1;
 
-  // Center temple guide line
-  ctx.fillStyle = style === 'hell' ? 'rgba(255, 160, 40, 0.7)' : 'rgba(255, 250, 235, 0.52)';
+  // Glowing center shrine guide markers
+  ctx.fillStyle = style === 'hell' ? 'rgba(255, 180, 60, 0.85)' : 'rgba(255, 250, 225, 0.72)';
   for (let y = 16; y < 512; y += 96) {
-    ctx.fillRect(253, y, 6, 44);
+    roundRect(ctx, 251, y, 10, 44, 5);
+    ctx.fill();
   }
 }
 
