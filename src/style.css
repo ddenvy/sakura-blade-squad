@@ -1488,19 +1488,80 @@ button small::before {
   .fx-flash { display: none; }
 }
 
-#hud-top.duel .progress-boss, #hud-top.duel .combo-badge { display: none; }
-.duel .stage-pill { min-width: 0; padding-inline: 7px; }
-.duel .stage-label { font-size: clamp(9px, 2.75vw, 12px); letter-spacing: 0; white-space: nowrap; }
-.duel .progress-track { background: #180b26; box-shadow: 0 0 0 1px #f6c37c99; }
-.duel .progress-fill {
-  background: linear-gradient(#ffb57e, #f74054 44%, #bc1347);
-  box-shadow: 0 0 7px #ff37478a;
+#hud-top.duel .progress-track, #hud-top.duel .combo-badge { display: none; }
+.duel .stage-pill { min-width: 0; padding: 7px 4px; }
+.duel .stage-label { margin: 0; font-size: clamp(10px, 3vw, 14px); }
+#boss-health {
+  position: relative;
+  align-self: center;
+  width: min(100%, 560px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px 3px 38px;
+  border: 1px solid var(--gold);
+  border-radius: 18px 7px 7px 18px;
+  background: linear-gradient(#54203d, #220c26);
+  box-shadow: 0 2px 6px #1e041977, inset 0 0 0 1px #742239;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold);
 }
-.duel .progress-track::after {
+#boss-portrait {
+  position: absolute;
+  left: -1px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid var(--gold);
+  background: radial-gradient(#d9374c, #280724);
+  box-shadow: 0 1px 4px #1e041999;
+}
+.boss-hp-track {
+  flex: 1;
+  position: relative;
+  height: 18px;
+  background: #200b22;
+  border: 1px solid #ffbb70;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.boss-hp-fill, .boss-hp-loss {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(var(--hp, 1));
+  transform-origin: left;
+}
+.boss-hp-loss { background: #ffce7d; transition: transform .38s ease-out .12s; }
+.boss-hp-fill {
+  background: linear-gradient(#ff956b, #ff3544 30%, #c30b36 65%, #e11a37);
+  transition: transform .08s linear;
+}
+.boss-hp-track::after {
   content: "";
   position: absolute;
-  inset: -1px 33.33%;
-  border-inline: 2px solid #fff1ba;
+  inset: 0 33.33%;
+  border-inline: 3px solid #fff1ba;
+  clip-path: polygon(0 0, 100% 0, 100% 25%, 0 25%, 0 75%, 100% 75%, 100% 100%, 0 100%);
+}
+#boss-hp-value {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  color: white;
+  text-shadow: 0 1px 2px black, 1px 0 2px #460720, -1px 0 2px #460720;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+#boss-hp-percent { width: 38px; font-size: 13px; text-align: center; }
+@media (prefers-reduced-motion: reduce) {
+  .boss-hp-fill, .boss-hp-loss { transition: none; }
+}
+@media (max-height: 680px) {
+  #hud-top.duel { gap: 5px; padding-top: max(4px, env(safe-area-inset-top)); }
+  #hud-top.duel #duel-cue { padding-block: 2px; }
+  #hud-top.duel ~ .banner-toast { top: 26%; font-size: 12px; padding: 4px 9px; }
 }
 #duel-cue {
   align-self: center;
@@ -1515,3 +1576,22 @@ button small::before {
 }
 #duel-cue.danger { background: #750f2bf5; border-color: #ffb478; color: white; }
 #duel-cue.success { background: #075059f5; border-color: #7dfff2; }
+@media (orientation: landscape) and (max-height: 500px) {
+  #hud-top.duel .stage-pill { align-self: flex-start; padding-block: 2px; }
+  #hud-top.duel #boss-health {
+    position: absolute;
+    top: calc(max(4px, env(safe-area-inset-top)) + 25px);
+    margin-left: 24px;
+    width: min(358px, 100vw - 218px);
+    padding: 2px 5px 2px 30px;
+  }
+  #boss-portrait { width: 28px; height: 28px; }
+  #hud-top.duel #duel-cue, #hud-top.duel ~ .banner-toast {
+    max-width: 30vw;
+    text-align: center;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  #hud-top.duel #duel-cue { align-self: flex-end; margin-top: 8px; }
+  #hud-top.duel ~ .banner-toast { top: 64px; left: 17%; }
+}

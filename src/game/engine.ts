@@ -198,7 +198,7 @@ export interface HudSnapshot {
   skillCooldowns: Record<SkillId, number>;
   domainCharge: number;
   domainActive: boolean;
-  boss: { name: string; phase: number; hp: number; cue: BossDuel['cue']; danger: boolean } | null;
+  boss: { name: string; phase: number; hp: number; maxHp: number; cue: BossDuel['cue']; danger: boolean } | null;
   canRevive: boolean;
 }
 
@@ -3148,6 +3148,7 @@ export class CursedRushEngine {
   }
 
   private emitHud(): void {
+    const boss = this.bossAlive ? this.enemies.find(enemy => enemy.isBoss) : undefined;
     this.cb.onHudUpdate({
       phase: this.phase,
       stage: this.stage,
@@ -3162,9 +3163,10 @@ export class CursedRushEngine {
       skillCooldowns: { ...this.skillCooldowns },
       domainCharge: this.domainCharge,
       domainActive: this.domainTimer > 0,
-      boss: this.bossAlive ? {
+      boss: boss ? {
         name: this.levelCfg.bossName[this.save.lang],
-        hp: Math.max(0, (this.enemies[0]?.hp ?? 0) / BOSS_HP),
+        hp: Math.max(0, Math.ceil(boss.hp)),
+        maxHp: boss.maxHp,
         phase: this.duel.phase,
         cue: this.duel.cue,
         danger: this.duel.lanes.length > 0,

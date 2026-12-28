@@ -47,6 +47,8 @@ let canReviveNow = true;
 
 const canvas = $<HTMLCanvasElement>('game-canvas');
 const hudTop = $('hud-top');
+const bossHealth = $('boss-health');
+const bossPortrait = $<HTMLImageElement>('boss-portrait');
 const hudBottom = $('hud-bottom');
 const bannerToast = $('banner-toast');
 const fxFlash = $('fx-flash');
@@ -340,16 +342,26 @@ function updateHud(snap: HudSnapshot): void {
   const boss = snap.boss;
   const cue = $('duel-cue');
   hudTop.classList.toggle('duel', !!boss);
+  bossHealth.classList.toggle('hidden', !boss || !playing);
   cue.classList.toggle('hidden', !boss || !playing);
   if (boss) {
-    $('stage-label').textContent = `${['I','II','III'][boss.phase - 1]} · ${boss.name}  ${Math.ceil(boss.hp * 100)}%`;
+    $('stage-label').textContent = `${t.bossPrefix} ${['I','II','III'][boss.phase - 1]} · ${boss.name}`;
+    const portrait = getLevelConfig(snap.stage).bossSprite;
+    if (bossPortrait.getAttribute('src') !== portrait) bossPortrait.src = portrait;
+    const ratio = boss.hp / boss.maxHp;
+    bossHealth.style.setProperty('--hp', String(ratio));
+    bossHealth.setAttribute('aria-label', `${boss.name} HP`);
+    bossHealth.setAttribute('aria-valuemax', String(boss.maxHp));
+    bossHealth.setAttribute('aria-valuenow', String(boss.hp));
+    $('boss-hp-value').textContent = `HP  ${boss.hp} / ${boss.maxHp}`;
+    $('boss-hp-percent').textContent = `${Math.max(1, Math.round(ratio * 100))}%`;
     cue.textContent = duelCues[save.lang][boss.cue];
     cue.classList.toggle('danger', boss.danger || boss.cue === 'hit');
     cue.classList.toggle('success', boss.cue === 'dodge' || boss.cue === 'parry');
   } else {
     $('stage-label').textContent = `${snap.stage}/10 · ${snap.levelName} (${snap.speedMult.toFixed(2)}×)`;
+    $('progress-fill').style.width = `${snap.progress * 100}%`;
   }
-  $('progress-fill').style.width = `${(boss?.hp ?? snap.progress) * 100}%`;
   $('hud-coins').textContent = `${snap.coinsRun}`;
   $('hud-kills').textContent = `${snap.kills}`;
 
