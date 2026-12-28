@@ -219,6 +219,11 @@ const MAX_HORDE_MINIONS = 420;
 const RUN_SCROLL_SPEED = 7.4;
 const STAGE_DURATION = 60;
 
+// A wave can award a short burst of charge. Sustained kills refill the meter
+// in about half a stage at base rate, regardless of late-game horde density.
+const DOMAIN_KILL_BURST = 8;
+const DOMAIN_KILL_RATE = 3.2;
+
 const SKILL_CD_MAX: Record<SkillId, number> = {
   dash: 3.2,
   slash: 5.0,
@@ -384,6 +389,7 @@ export class CursedRushEngine {
   private comboTimer = 0;
   private domainCharge = 0;
   private domainTimer = 0;
+  private domainKillBudget = DOMAIN_KILL_BURST;
   private skillCooldowns: Record<SkillId, number> = { dash: 0, slash: 0, blackflash: 0 };
   private checkpointDone = false;
   private bossSpawned = false;
@@ -1056,6 +1062,7 @@ export class CursedRushEngine {
     this.combo = 0;
     this.comboTimer = 0;
     this.domainCharge = withAdBoost ? 100 : 0;
+    this.domainKillBudget = DOMAIN_KILL_BURST;
     this.domainTimer = 0;
     this.skillCooldowns = { dash: 0, slash: 0, blackflash: 0 };
     this.checkpointDone = false;
@@ -1193,18 +1200,17 @@ export class CursedRushEngine {
           parriedCount++;
         }
       }
-      if (parriedCount > 0) {
-        this.domainCharge = Math.min(100, this.domainCharge + parriedCount * 8);
+      if (parriedCount > 0 && this.domainTimer <= 0) {
+        this.domainCharge = Math.min(100, this.domainCharge + Math.min(3, parriedCount) * 1.5);
       }
 
       // Knockback + damage close horde
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const en = this.enemies[i];
+      this.forEachDamageTarget((en, i) => {
         if (en.z > PLAYER_Z - 15 && en.z < PLAYER_Z + 2.5 && Math.abs(en.x - this.playerX) < 5.5) {
           if (!en.isBoss) en.z -= 7.5;
           this.damageEnemy(en, i, 55 * power, '#38bdf8');
         }
-      }
+      });
     } else if (skill === 'slash') {
       // 2. Crimson Triple Cross-Slash: 3 giant glowing crescent waves slicing through the entire horde!
       this.castPulse = 1.6;
@@ -1240,13 +1246,15 @@ export class CursedRushEngine {
       this.hitstopTimer = 0.11;
       this.cb.onToast(t.blackFlashToast);
       this.attackFx.burst('flash', this.playerX, 1.6, PLAYER_Z - 2, 7, 0.32);
-      this.domainCharge = Math.min(100, this.domainCharge + 22);
 
       // Strike up to 8 closest/most dangerous enemies with 3D jagged lightning bolts!
       const targets = [...this.enemies]
         .sort((a, b) => (b.isBoss ? 100 : b.z) - (a.isBoss ? 100 : a.z))
         .slice(0, 8);
 
+      if (targets.length && this.domainTimer <= 0) {
+        this.domainCharge = Math.min(100, this.domainCharge + 4);
+      }
       for (const target of targets) {
         const idx = this.enemies.indexOf(target);
         if (idx === -1) continue;
@@ -1320,6 +1328,7 @@ export class CursedRushEngine {
     if (this.phase !== 'playing' || this.domainCharge < 100 || this.domainTimer > 0) return;
     this.sound.unlock();
     this.domainCharge = 0;
+    this.domainKillBudget = DOMAIN_KILL_BURST;
     this.domainTimer = 4.4 + this.mods.purpleAmp * 0.7;
     this.screenShake = 0.85;
     this.hitstopTimer = 0.08;
@@ -1617,7 +1626,6 @@ export class CursedRushEngine {
     }
 
     if (this.domainTimer > 0) {
-      this.domainTimer -= dt;
       this.domainGroup.visible = true;
       this.domainRingMesh.rotation.z += dt * 1.8;
       this.domainDomeMesh.rotation.y += dt * 0.45;
@@ -1632,18 +1640,21 @@ export class CursedRushEngine {
       this.ambientLight.color.set('#e9d5ff');
       this.ambientLight.intensity = 1.25;
 
-      for (let i = this.enemies.length - 1; i >= 0; i--) {
-        const en = this.enemies[i];
+      this.forEachDamageTarget((en, i) => {
         if (Math.abs(en.x - this.playerX) < 3.8 || en.isBoss) {
           this.damageEnemy(en, i, (85 + this.stage * 18) * dt * (1 + this.mods.purpleAmp * 0.35), '#f0abfc');
         }
-      }
+      });
 
+      // Keep the last damage tick inside Domain so those kills cannot recharge it.
+      this.domainTimer -= dt;
       if (this.domainTimer <= 0) {
         this.domainTimer = 0;
         this.domainGroup.visible = false;
         this.resetGardenLighting();
       }
+    } else {
+      this.domainKillBudget = Math.min(DOMAIN_KILL_BURST, this.domainKillBudget + DOMAIN_KILL_RATE * dt);
     }
 
     if (this.comboTimer > 0) {
@@ -1804,15 +1815,14 @@ export class CursedRushEngine {
         let contact: { x: number; z: number } | undefined;
 
         // The orbit is visual only. Deal one area hit per volley.
-        for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
-          const en = this.enemies[ei];
+        this.forEachDamageTarget((en, ei) => {
           const dist = Math.hypot(en.x - bx, en.z - (PLAYER_Z + oz));
           if (dist < meleeRadius + en.radius) {
             contact ??= en;
             if (!en.isBoss) en.z -= 0.25;
             this.damageEnemy(en, ei, heroDmg, '#38bdf8');
           }
-        }
+        });
 
         // Hit barrels & flip gates in close slash reach
         for (let bi = this.barrels.length - 1; bi >= 0; bi--) {
@@ -1896,12 +1906,11 @@ export class CursedRushEngine {
       s.trail.push(s.x, s.z);
       this.attackFx.trails.draw(s.trail, 0.94, 'slash', 0.9, 6);
 
-      for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
-        const en = this.enemies[ei];
+      this.forEachDamageTarget((en, ei) => {
         if (Math.hypot(en.x - s.x, en.z - s.z) < s.radius + en.radius) {
           this.damageEnemy(en, ei, s.damage * dt * 8, '#fb7185');
         }
-      }
+      });
 
       if (s.life <= 0 || s.z < -62) {
         (s.mesh.material as THREE.MeshBasicMaterial).dispose();
@@ -2052,19 +2061,17 @@ export class CursedRushEngine {
 
             // Miko Mage AoE splash explosion!
             if (bl.splashRadius > 0) {
-              for (let j = this.enemies.length - 1; j >= 0; j--) {
-                const other = this.enemies[j];
+              this.forEachDamageTarget((other, j) => {
                 if (other !== en && Math.hypot(other.x - bl.x, other.z - bl.z) < bl.splashRadius) {
                   this.damageEnemy(other, j, bl.damage * 0.55, '#fde047');
                 }
-              }
+              });
             }
 
             if (this.mods.lightning > 0 && this.shotCounter % 6 === 0) {
               let chained = 0;
-              for (let j = this.enemies.length - 1; j >= 0 && chained < 3; j--) {
-                const other = this.enemies[j];
-                if (other !== en && Math.hypot(other.x - bl.x, other.z - bl.z) < 8.5) {
+              this.forEachDamageTarget((other, j) => {
+                if (chained < 3 && other !== en && Math.hypot(other.x - bl.x, other.z - bl.z) < 8.5) {
                   this.spawnLightningBolt(
                     new THREE.Vector3(bl.x, 1.0, bl.z),
                     new THREE.Vector3(other.x, 1.0, other.z),
@@ -2073,7 +2080,7 @@ export class CursedRushEngine {
                   this.damageEnemy(other, j, bl.damage * (0.7 + this.mods.lightning * 0.25), '#fde047');
                   chained++;
                 }
-              }
+              });
             }
 
             // Katana piercing cleaves straight through multiple enemies!
@@ -2202,7 +2209,7 @@ export class CursedRushEngine {
     if (r < 0.78) {
       return [
         { kind: 'rate', value: -15 },
-        { kind: 'domain', value: 35 },
+        { kind: 'domain', value: 12 },
       ];
     }
     return [
@@ -2388,12 +2395,11 @@ export class CursedRushEngine {
       }
     } else if (br.kind === 'void') {
       this.cb.onToast(I18N[this.save.lang].voidToast);
-      for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
-        const en = this.enemies[ei];
+      this.forEachDamageTarget((en, ei) => {
         if (Math.hypot(en.x - br.x, en.z - br.z) < 11) {
           this.damageEnemy(en, ei, 125 + this.stage * 35, '#e879f9');
         }
-      }
+      });
     } else {
       this.upgradeWeapon();
       this.cb.onToast(I18N[this.save.lang].weaponToast);
@@ -2706,6 +2712,18 @@ export class CursedRushEngine {
     this.minionShadowInst.instanceMatrix.needsUpdate = true;
   }
 
+  // A bomber can remove several earlier targets during a single area hit.
+  // Snapshot the order so each survivor is hit once, even in nested explosions.
+  private forEachDamageTarget(visit: (enemy: EnemyEntity, index: number) => void): void {
+    const targets = this.enemies.slice();
+    for (let i = targets.length - 1; i >= 0; i--) {
+      const enemy = targets[i];
+      if (enemy.hp <= 0) continue;
+      const index = this.enemies[i] === enemy ? i : this.enemies.indexOf(enemy);
+      if (index >= 0) visit(enemy, index);
+    }
+  }
+
   private damageEnemy(en: EnemyEntity, idx: number, dmg: number, sparkColor: string): void {
     en.hp -= dmg;
     en.hitFlash = 0.09;
@@ -2730,10 +2748,13 @@ export class CursedRushEngine {
         this.coinsRun += Math.max(1, Math.round(coinBase * incomeMult));
       }
 
-      const mageBonus = this.save.selectedHero === 'mage' ? 1.3 : 1.0;
-      const chargeMult = (1 + this.save.upgrades.domain * 0.12 + this.mods.purpleAmp * 0.35) * mageBonus;
-      if (this.domainTimer <= 0) {
-        this.domainCharge = Math.min(100, this.domainCharge + (en.isElite ? 6.5 : en.kind === 'tank' ? 3.5 : 1.5) * chargeMult);
+      if (this.domainTimer <= 0 && this.domainCharge < 100) {
+        const base = en.isElite ? 1.1 : en.kind === 'tank' ? 0.48 : 0.24;
+        const earned = Math.min(base, this.domainKillBudget);
+        this.domainKillBudget -= earned;
+        const mageBonus = this.save.selectedHero === 'mage' ? 1.3 : 1;
+        const chargeMult = (1 + this.save.upgrades.domain * 0.12 + this.mods.purpleAmp * 0.35) * mageBonus;
+        this.domainCharge = Math.min(100, this.domainCharge + earned * chargeMult);
       }
 
       const deadX = en.x;
@@ -2751,12 +2772,11 @@ export class CursedRushEngine {
       if (wasBomber) {
         this.sound.playExplosion('void');
         this.spawnRing(deadX, 0.3, deadZ, '#f97316', 5.2);
-        for (let j = this.enemies.length - 1; j >= 0; j--) {
-          const other = this.enemies[j];
+        this.forEachDamageTarget((other, j) => {
           if (Math.hypot(other.x - deadX, other.z - deadZ) < 4.5) {
             this.damageEnemy(other, j, 55 * this.damageMult, '#fb923c');
           }
-        }
+        });
       }
 
       if (wasBoss) {
