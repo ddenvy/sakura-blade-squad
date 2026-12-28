@@ -70,11 +70,14 @@ export class OrbitBlades extends THREE.InstancedMesh<THREE.BufferGeometry, THREE
     this.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   }
 
-  addOrbit(x: number, z: number, radius: number, angle: number): void {
+  addOrbit(x: number, z: number, radius: number, angle: number, heroScale: number): void {
+    // The 2.72-unit sword should span about 46% of the 2.38-unit running sprite.
+    const scale = 0.4 * heroScale;
+    this.pose.scale.setScalar(scale);
     // Keep the tip on the combat radius as the weapon levels up.
     const pitch = 0.48;
-    const reach = 1.82 * Math.cos(pitch) + 0.39 * Math.sin(pitch);
-    const tangent = 1.82 * Math.sin(pitch) - 0.39 * Math.cos(pitch);
+    const reach = scale * (1.82 * Math.cos(pitch) + 0.39 * Math.sin(pitch));
+    const tangent = scale * (1.82 * Math.sin(pitch) - 0.39 * Math.cos(pitch));
     const orbit = Math.sqrt(radius * radius - tangent * tangent) - reach;
     for (let i = 0; i < BLADE_COUNT; i++) {
       const a = angle + i * 2 * Math.PI / BLADE_COUNT;

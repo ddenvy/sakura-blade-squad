@@ -2844,7 +2844,7 @@ export class CursedRushEngine {
 
       if (memberId === 'katana' && this.phase === 'playing') {
         const angle = this.orbitAngle + i * 0.85;
-        this.orbitBlades.addOrbit(wx, wz, this.meleeRadius, angle);
+        this.orbitBlades.addOrbit(wx, wz, this.meleeRadius, angle, heroScale * leaderBoost);
         const trail = this.katanaVortexMeshes[vortexIdx++];
         trail.visible = true;
         trail.position.set(wx, 0.55, wz);
