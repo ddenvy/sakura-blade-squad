@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import type { BossPattern } from './levels';
+import type { BossPattern, LevelConfig } from './levels';
 
-export const BOSS_HP = 3333;
 type Lane = { x: number; half: number };
 type Result = 'dodge' | 'hit' | 'parry';
 const clamp = THREE.MathUtils.clamp;
@@ -76,6 +75,7 @@ export class BossDuel extends THREE.Group {
   private halo: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private signature: BossPattern = 'fan';
   private stage = 1;
+  private combatMult = 1;
 
   constructor(private readonly art: THREE.Texture[], private readonly playerZ: number) {
     super();
@@ -105,10 +105,11 @@ export class BossDuel extends THREE.Group {
     this.visible = false;
   }
 
-  start(stage: number, signature: BossPattern) {
+  start(level: LevelConfig) {
     this.visible = true;
-    this.stage = stage;
-    this.signature = this.kind = signature;
+    this.stage = level.id;
+    this.combatMult = level.combatMult;
+    this.signature = this.kind = level.bossPattern;
     this.turn = this.elapsed = this.phaseBreak = 0;
     this.phase = 1;
     this.armorBudget = 65;
@@ -129,7 +130,7 @@ export class BossDuel extends THREE.Group {
   // Armor limits sustained damage from huge rapid-fire squads. Dodging opens
   // the weak point for a guaranteed counter, even for a solo melee leader.
   absorb(damage: number) {
-    const effective = Math.min(this.armorBudget, damage / (6 + this.stage * 0.45));
+    const effective = Math.min(this.armorBudget, damage / (6.45 * this.combatMult));
     this.armorBudget -= effective;
     return effective;
   }
@@ -153,7 +154,7 @@ export class BossDuel extends THREE.Group {
     if (this.lanes.length && this.reflectable) this.parry = .38;
   }
 
-  tick(dt: number, playerX: number, boss: { x: number; z: number; hp: number }): Result | null {
+  tick(dt: number, playerX: number, boss: { x: number; z: number; hp: number; maxHp: number }): Result | null {
     this.elapsed += dt;
     this.counterLanded = this.impactAge < .36 && this.impactAge + dt >= .36 && this.result !== 'hit';
     this.impactAge += dt;
@@ -162,7 +163,7 @@ export class BossDuel extends THREE.Group {
     this.armorBudget = Math.min(65, this.armorBudget + dt * 21);
     this.seal.position.set(playerX, .22, this.playerZ);
     this.seal.scale.setScalar(1 + .12 * Math.sin(this.elapsed * 7));
-    boss.x = Math.sin(this.elapsed * .86) * (1.55 + this.phase * .38);
+    boss.x = Math.sin(this.elapsed * .86 * this.combatMult) * (1.55 + this.phase * .38);
     boss.z = -11 - 16 * (1 - THREE.MathUtils.smoothstep(this.elapsed, 0, 1.7));
     if (this.impactAge < .65) {
       const t = THREE.MathUtils.smoothstep(this.impactAge, 0, .65);
@@ -183,7 +184,7 @@ export class BossDuel extends THREE.Group {
     if (!this.lanes.length) {
       this.wait -= dt;
       if (this.wait > 0) return null;
-      const phase = boss.hp > BOSS_HP * 2/3 ? 1 : boss.hp > BOSS_HP/3 ? 2 : 3;
+      const phase = boss.hp > boss.maxHp * 2/3 ? 1 : boss.hp > boss.maxHp/3 ? 2 : 3;
       if (phase !== this.phase) {
         this.phase = phase;
         this.phaseBreak = this.wait = 1.1;
@@ -193,7 +194,7 @@ export class BossDuel extends THREE.Group {
       this.kind = this.turn % 3 === 0 ? this.signature : next === this.kind
         ? patterns[(patterns.indexOf(next) + 1) % patterns.length] : next;
       this.lanes = attackLanes(this.kind, playerX, this.phase, this.turn);
-      this.duration = 2.38 - .21 * this.phase - .025 * (this.stage - 1);
+      this.duration = (2.38 - .21 * this.phase) / this.combatMult;
       this.windup = this.flight = 0;
     }
     this.windup = Math.min(1, this.windup + dt / this.duration);
@@ -215,7 +216,7 @@ export class BossDuel extends THREE.Group {
     this.impactX = playerX;
     this.impactAge = 0;
     this.turn++;
-    this.wait = 2.48 - .23 * this.phase;
+    this.wait = (2.48 - .23 * this.phase) / this.combatMult;
     return result;
   }
 

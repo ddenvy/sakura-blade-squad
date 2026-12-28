@@ -13,8 +13,8 @@ export interface LevelConfig {
   hordeSprite: string;
   bossPattern: BossPattern;
   speedMult: number;
-  hpMult: number;
-  dmgMult: number;
+  combatMult: number;
+  bossHp: number;
   hordeMult: number;
   skyTop: string;
   skyMid: string;
@@ -41,7 +41,7 @@ export interface LevelConfig {
   customSkyUrl?: string;
 }
 
-export const LEVELS: LevelConfig[] = [
+const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
   {
     id: 1,
     name: { zh: '樱花神社', en: 'Sakura Shrine' },
@@ -51,8 +51,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_01.webp',
     bossPattern: 'fan',
     speedMult: 1.0,
-    hpMult: 1.0,
-    dmgMult: 1.0,
     hordeMult: 1.0,
     skyTop: '#87ceeb',
     skyMid: '#ffd6e8',
@@ -87,8 +85,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_02.webp',
     bossPattern: 'charge',
     speedMult: 1.09,
-    hpMult: 2.65,
-    dmgMult: 1.4,
     hordeMult: 1.32,
     skyTop: '#5b3a78',
     skyMid: '#e87a64',
@@ -123,8 +119,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_03.webp',
     bossPattern: 'summon',
     speedMult: 1.16,
-    hpMult: 4.2,
-    dmgMult: 1.65,
     hordeMult: 1.5,
     skyTop: '#164e4a',
     skyMid: '#2f8578',
@@ -159,8 +153,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_04.webp',
     bossPattern: 'homing',
     speedMult: 1.24,
-    hpMult: 6.5,
-    dmgMult: 1.9,
     hordeMult: 1.68,
     skyTop: '#0f172a',
     skyMid: '#1e3a8a',
@@ -195,8 +187,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_05.webp',
     bossPattern: 'fan',
     speedMult: 1.32,
-    hpMult: 9.5,
-    dmgMult: 2.2,
     hordeMult: 1.85,
     skyTop: '#451a03',
     skyMid: '#b45309',
@@ -231,8 +221,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_06.webp',
     bossPattern: 'homing',
     speedMult: 1.4,
-    hpMult: 13.5,
-    dmgMult: 2.5,
     hordeMult: 2.0,
     skyTop: '#1e1b4b',
     skyMid: '#4f46e5',
@@ -267,8 +255,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_07.webp',
     bossPattern: 'charge',
     speedMult: 1.48,
-    hpMult: 19.0,
-    dmgMult: 2.8,
     hordeMult: 2.15,
     skyTop: '#090717',
     skyMid: '#3b0764',
@@ -303,8 +289,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_08.webp',
     bossPattern: 'barrage',
     speedMult: 1.56,
-    hpMult: 26.0,
-    dmgMult: 3.1,
     hordeMult: 2.3,
     skyTop: '#1d4ed8',
     skyMid: '#60a5fa',
@@ -339,8 +323,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_09.webp',
     bossPattern: 'summon',
     speedMult: 1.64,
-    hpMult: 36.0,
-    dmgMult: 3.5,
     hordeMult: 2.45,
     skyTop: '#090314',
     skyMid: '#4c1d95',
@@ -375,8 +357,6 @@ export const LEVELS: LevelConfig[] = [
     hordeSprite: './art/horde_10.webp',
     bossPattern: 'barrage',
     speedMult: 1.72,
-    hpMult: 50.0,
-    dmgMult: 4.0,
     hordeMult: 2.65,
     skyTop: '#160408',
     skyMid: '#7f1d1d',
@@ -403,6 +383,13 @@ export const LEVELS: LevelConfig[] = [
     customSkyUrl: './art/sky_10.jpg',
   },
 ];
+
+// Enemy stats compound independently of the road speed and wave density.
+export const LEVELS: LevelConfig[] = stageDefinitions.map(level => ({
+  ...level,
+  combatMult: 1.1 ** (level.id - 1),
+  bossHp: 3333 + 500 * (level.id - 1),
+}));
 
 export function getLevelConfig(stage: number): LevelConfig {
   const idx = Math.max(0, Math.min(LEVELS.length - 1, stage - 1));

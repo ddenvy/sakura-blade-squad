@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BossDuel, BOSS_HP } from './bossDuel';
+import { BossDuel } from './bossDuel';
 import { AttackEffects } from './attackEffects';
 import { FlightPath } from './attackTrails';
 import { OrbitBlades } from './orbitBlades';
@@ -1412,8 +1412,11 @@ export class CursedRushEngine {
     }
   }
 
-  private takeSquadDamage(amount: number): void {
+  private takeSquadDamage(baseDamage: number): void {
     if (this.invulnTimer > 0) return;
+    // Keep fractional hits so a 10% increase also matters for one-point attacks.
+    const shield = Math.max(0.35, 1 - this.mods.magnetShield * 0.35);
+    const amount = Math.max(1, baseDamage * this.levelCfg.combatMult * shield);
     this.invulnTimer = this.stage === 1 ? 0.24 : 0.14;
     this.squadHp = Math.max(0, this.squadHp - amount);
     const alliesLeft = Math.ceil(Math.max(0, this.squadHp - this.leaderHp) / ALLY_HP);
@@ -2008,9 +2011,8 @@ export class CursedRushEngine {
           }
         }
       } else if (!dead && Math.abs(orb.z - PLAYER_Z) < 1.2 && Math.abs(orb.x - this.playerX) < 2.2) {
-        const loss = Math.max(1, Math.round(2 * this.levelCfg.dmgMult * (1 - this.mods.magnetShield * 0.35)));
         this.screenShake = Math.max(this.screenShake, 0.45);
-        this.takeSquadDamage(loss);
+        this.takeSquadDamage(2);
         this.spawnSparks(orb.x, 1.2, orb.z, '#fb7185', 10);
         dead = true;
       }
@@ -2464,8 +2466,8 @@ export class CursedRushEngine {
 
   private spawnHordeWave(zBase: number, count: number): void {
     const progress = Math.min(1, this.elapsed / STAGE_DURATION);
-    const stageScale = this.levelCfg.hpMult;
-    const spdScale = this.levelCfg.speedMult;
+    const { combatMult } = this.levelCfg;
+    const baseHp = 11 + progress * 12;
     const cols = Math.min(11, Math.max(5, Math.ceil(Math.sqrt(count * 2.0))));
     const laneCenter = (Math.random() - 0.5) * 1.4;
     const eliteSlots = this.stage === 1 ? (progress > 0.25 ? 1 : 0) : Math.min(4, 1 + Math.floor(this.stage / 3));
@@ -2496,16 +2498,15 @@ export class CursedRushEngine {
         kind = 'bomber'; // Explosive lantern alchemists!
       }
 
-      const baseHp = (this.stage === 1 ? 11 + progress * 12 : 13 + progress * 16) * stageScale;
       const hpFactor = kind === 'runner' ? 0.55 : kind === 'tank' ? 2.2 : kind === 'bomber' ? 1.05 : 1.0;
       const spdFactor = kind === 'runner' ? 1.4 : kind === 'tank' ? 0.72 : kind === 'bomber' ? 1.12 : 1.0;
-      const maxHp = Math.max(6, Math.round(baseHp * hpFactor));
+      const maxHp = Math.max(6, Math.round(baseHp * hpFactor)) * combatMult;
 
       this.enemies.push({
         kind,
         x,
         z,
-        speed: (10.4 + Math.random() * 1.8 + progress * 2.0) * spdScale * spdFactor,
+        speed: (10.4 + Math.random() * 1.8 + progress * 2.0) * combatMult * spdFactor,
         hp: maxHp,
         maxHp,
         radius: kind === 'tank' ? 0.92 : kind === 'runner' ? 0.58 : 0.68,
@@ -2534,7 +2535,7 @@ export class CursedRushEngine {
     // Clear the runner lane before the duel. No stray hits during the entrance.
     this.clearDynamicEntities();
     this.bossAlive = true;
-    this.duel.start(this.stage, this.levelCfg.bossPattern);
+    this.duel.start(this.levelCfg);
     this.spawnSpecialEnemy(0, -27, true, true);
   }
 
@@ -2575,7 +2576,8 @@ export class CursedRushEngine {
     ring.position.y = 0.08;
     group.add(ring);
 
-    const maxHp = isBoss ? BOSS_HP : Math.round(145 * this.levelCfg.hpMult);
+    const { combatMult, bossHp } = this.levelCfg;
+    const maxHp = isBoss ? bossHp : 145 * combatMult;
 
     group.position.set(x, 0, z);
     this.scene.add(group);
@@ -2584,7 +2586,7 @@ export class CursedRushEngine {
       kind: isBoss ? 'boss' : 'witch',
       x,
       z,
-      speed: (isBoss ? 4.4 : 11.0) * this.levelCfg.speedMult,
+      speed: (isBoss ? 4.4 : 11.0) * combatMult,
       hp: maxHp,
       maxHp,
       radius: isBoss ? 2.1 : 0.95,
@@ -2592,7 +2594,7 @@ export class CursedRushEngine {
       isBoss,
       freezeTimer: 0,
       hitFlash: 0,
-      attackTimer: isBoss ? 1.7 : 2.1,
+      attackTimer: isBoss ? 1.7 : 2.1 / combatMult,
       bobOffset: Math.random() * Math.PI * 2,
       baseW,
       baseH,
@@ -2615,9 +2617,7 @@ export class CursedRushEngine {
     }
     if (!wasAiming && duel.lanes.length) this.sound.playShot(2);
     if (result === 'hit') {
-      const base = this.stage === 1 && this.squadCount === 1 ? 1 : 2 + Math.floor(this.stage / 4);
-      const loss = Math.max(1, Math.round(base * Math.max(.35, 1 - this.mods.magnetShield * .35)));
-      this.takeSquadDamage(loss);
+      this.takeSquadDamage(this.squadCount === 1 ? 1 : 2);
       this.attackFx.burst('flash', this.playerX, 1, PLAYER_Z, 4.7);
       this.screenShake = .5;
       this.sound.playGate(false);
@@ -2647,7 +2647,7 @@ export class CursedRushEngine {
   }
 
   private updateEnemies(dt: number): void {
-    const shieldMult = Math.max(0.35, 1 - this.mods.magnetShield * 0.35);
+    const { combatMult } = this.levelCfg;
     const hordeCounts: Record<'blade' | 'runner' | 'tank' | 'bomber', number> = {
       blade: 0,
       runner: 0,
@@ -2675,14 +2675,14 @@ export class CursedRushEngine {
       const prevEnX = en.x;
       if (en.kind === 'runner') {
         en.x = THREE.MathUtils.clamp(
-          en.x + Math.sin(this.animTime * 6.5 + en.bobOffset) * 5.2 * dt * slow,
+          en.x + Math.sin(this.animTime * 6.5 * combatMult + en.bobOffset) * 5.2 * combatMult * dt * slow,
           -ROAD_HALF_WIDTH + 0.65,
           ROAD_HALF_WIDTH - 0.65
         );
       } else {
         const pull = isLunging ? 2.6 : 1.1;
         const dx = this.playerX - en.x;
-        en.x += THREE.MathUtils.clamp(dx, -pull, pull) * dt * slow;
+        en.x += THREE.MathUtils.clamp(dx, -pull, pull) * combatMult * dt * slow;
       }
       const enMoveX = (en.x - prevEnX) / Math.max(0.001, dt);
       en.z += en.speed * lungeMult * dt * slow * (this.domainTimer > 0 ? 0.42 : 1);
@@ -2690,10 +2690,10 @@ export class CursedRushEngine {
       if (en.isElite && en.z > -38 && en.z < PLAYER_Z - 5 && en.freezeTimer <= 0) {
         en.attackTimer -= dt;
         if (en.attackTimer <= 0) {
-          en.attackTimer = this.stage === 1 ? 2.6 : Math.max(1.5, 2.1 - this.stage * .06);
+          en.attackTimer = 2.6 / combatMult;
           const tx = this.playerX - en.x;
           const tz = PLAYER_Z - en.z;
-          const speed = (18 + this.stage * .8) / Math.max(1, Math.hypot(tx, tz));
+          const speed = 18.8 * combatMult / Math.max(1, Math.hypot(tx, tz));
           this.attackFx.burst('void', en.x, 1.35, en.z, 2.5, .28);
           this.spawnEnemyOrb(en.x, en.z + 1, tx * speed, tz * speed);
         }
@@ -2706,12 +2706,11 @@ export class CursedRushEngine {
         this.strikeDelay = .14;
       }
 
-      // Collision with squad (enemy damage scales hard with levelCfg.dmgMult on Stage 2-10!)
+      // Collision with squad
       if (en.z >= PLAYER_Z - 1.1 && en.z <= PLAYER_Z + 1.5 && Math.abs(en.x - this.playerX) < 2.3) {
-        const rawLoss = (en.kind === 'bomber' || en.kind === 'tank' ? 2 : en.isElite ? 2 : 1) * this.levelCfg.dmgMult;
-        const loss = Math.max(1, Math.round(rawLoss * shieldMult));
+        const baseDamage = en.kind === 'bomber' || en.kind === 'tank' || en.isElite ? 2 : 1;
         this.screenShake = Math.max(this.screenShake, en.kind === 'bomber' ? 0.55 : 0.28);
-        this.takeSquadDamage(loss);
+        this.takeSquadDamage(baseDamage);
         if (en.kind === 'bomber') {
           this.spawnRing(en.x, 0.35, en.z, '#f97316', 5.5);
           this.sound.playExplosion('void');
@@ -3078,7 +3077,7 @@ export class CursedRushEngine {
     this.auraInst.instanceMatrix.needsUpdate = true;
 
     this.squadBadge.position.set(this.playerX, 3.25, PLAYER_Z - 0.3 + dashOffsetZ);
-    updateLabelSprite(this.squadBadge, `${this.squadCount}/5  ♥${this.squadHp}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
+    updateLabelSprite(this.squadBadge, `${this.squadCount}/5  ♥${Math.ceil(this.squadHp)}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
     this.rimLight.position.set(this.playerX, 4.2, PLAYER_Z - 1.2);
   }
 
