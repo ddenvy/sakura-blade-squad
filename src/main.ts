@@ -51,6 +51,9 @@ let canReviveNow = true;
 
 const canvas = $<HTMLCanvasElement>('game-canvas');
 const hudTop = $('hud-top');
+const squadBadge = $('squad-badge');
+const squadSize = $('squad-size');
+const squadHp = $('squad-hp');
 const bossHealth = $('boss-health');
 const bossPortrait = $<HTMLImageElement>('boss-portrait');
 const hudBottom = $('hud-bottom');
@@ -73,6 +76,10 @@ const heroStage = new MenuHeroStage(
 
 const engine = new CursedRushEngine(canvas, save, {
   onHudUpdate: updateHud,
+  onSquadPosition(x, y) {
+    squadBadge.style.setProperty('--x', `${Math.round(x * window.innerWidth)}px`);
+    squadBadge.style.setProperty('--y', `${Math.round(y * window.innerHeight)}px`);
+  },
   onToast: showToast,
   onSkillFlash: triggerSkillFlash,
   onDamageFlash: triggerDamageFlash,
@@ -359,6 +366,13 @@ function updateHud(snap: HudSnapshot): void {
   const t = I18N[save.lang];
   canReviveNow = snap.canRevive;
   const playing = snap.phase === 'playing';
+  squadBadge.classList.toggle('hidden', !playing);
+  if (playing) {
+    const size = `${snap.squadCount}/5`;
+    const hp = String(snap.squadHp);
+    if (squadSize.textContent !== size) squadSize.textContent = size;
+    if (squadHp.textContent !== hp) squadHp.textContent = hp;
+  }
   const hideHud = snap.phase === 'menu' || snap.phase === 'celebrating' || snap.phase === 'victory';
   const ribbon = $('victory-ribbon');
   ribbon.classList.toggle('hidden', snap.phase !== 'celebrating');

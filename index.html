@@ -56,6 +56,17 @@
     <div id="app">
       <canvas id="game-canvas"></canvas>
 
+      <div id="squad-badge" class="hidden">
+        <span id="squad-size"></span>
+        <span class="squad-health">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 21C10 19 2 14 2 8a5.5 5.5 0 0 1 10-3 5.5 5.5 0 0 1 10 3c0 6-8 11-10 13Z" fill="#ff7098" stroke="#ffd0d9" stroke-width="1.3"/>
+            <path d="M5 8q.3-2.5 3-2.5" fill="none" stroke="#fff6eb" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span id="squad-hp"></span>
+        </span>
+      </div>
+
       <!-- Top HUD -->
       <div id="hud-top" class="hud hidden">
         <div class="hud-row">

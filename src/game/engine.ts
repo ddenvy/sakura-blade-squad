@@ -199,6 +199,7 @@ export interface HudSnapshot {
   kills: number;
   combo: number;
   squadCount: number;
+  squadHp: number;
   weaponTier: WeaponTier;
   skillCooldowns: Record<SkillId, number>;
   domainCharge: number;
@@ -209,6 +210,7 @@ export interface HudSnapshot {
 
 export interface EngineCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
+  onSquadPosition: (x: number, y: number) => void;
   onToast: (text: string) => void;
   onSkillFlash: (kind: SkillId) => void;
   onDamageFlash: () => void;
@@ -321,7 +323,7 @@ export class CursedRushEngine {
   private squadRoot = new THREE.Group();
   private allyInsts: THREE.InstancedMesh[] = [];
   private auraInst: THREE.InstancedMesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
-  private squadBadge: THREE.Sprite;
+  private readonly squadAnchor = new THREE.Vector3();
 
   private hordeInsts: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.InstancedMesh>;
   private minionShadowInst: THREE.InstancedMesh;
@@ -571,10 +573,7 @@ export class CursedRushEngine {
 
     this.squadRoot.add(this.auraInst);
     this.resetToChampion();
-    this.squadBadge = createLabelSprite(`♥ ${this.squadHp}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
-    this.squadBadge.renderOrder = 8;
-    this.squadBadge.position.set(0, 2.9, PLAYER_Z);
-    this.scene.add(this.squadRoot, this.squadBadge);
+    this.scene.add(this.squadRoot);
 
     // The translucent slash trail rotates independently of the running sprites.
     for (let k = 0; k < MAX_HEROES; k++) {
@@ -1472,7 +1471,6 @@ export class CursedRushEngine {
 
   private clearDynamicEntities(): void {
     this.victory.visible = false;
-    this.squadBadge.visible = true;
     this.duel.visible = false;
     this.duel.clearAttack();
     this.bossAlive = false;
@@ -2903,7 +2901,6 @@ export class CursedRushEngine {
       // Clear lingering attacks only after the killing hit has left its update loop.
       this.clearDynamicEntities();
       scene.visible = true;
-      this.squadBadge.visible = false;
       this.domainTimer = this.castPulse = this.dashLunge = this.strafeVel = 0;
       this.domainGroup.visible = false;
       this.resetGardenLighting();
@@ -3139,8 +3136,6 @@ export class CursedRushEngine {
     this.auraInst.count = visible;
     this.auraInst.instanceMatrix.needsUpdate = true;
 
-    this.squadBadge.position.set(this.playerX, 3.25, PLAYER_Z - 0.3 + dashOffsetZ);
-    updateLabelSprite(this.squadBadge, `${this.squadCount}/5  ♥${Math.ceil(this.squadHp)}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
     this.rimLight.position.set(this.playerX, 4.2, PLAYER_Z - 1.2);
   }
 
@@ -3186,6 +3181,13 @@ export class CursedRushEngine {
     this.camera.position.y = this.camBaseY + shakeY - 4.6 * cheer * zoom;
     this.camera.position.z = this.camBaseZ - 3 * cheer * zoom;
     this.camera.lookAt(this.playerX * .14, 1 + cheer, -2.5 + 8.5 * cheer);
+    if (this.phase === 'playing') {
+      // Project after camera movement so the HUD follows the party even during a dash.
+      this.camera.updateMatrixWorld();
+      const anchor = this.squadAnchor.set(this.playerX, 3.38, PLAYER_Z - .3 - this.dashLunge * 1.4)
+        .project(this.camera);
+      this.cb.onSquadPosition((1 + anchor.x) * .5, (1 - anchor.y) * .5);
+    }
   }
 
   private openCardSelection(): void {
@@ -3229,6 +3231,7 @@ export class CursedRushEngine {
       kills: this.kills,
       combo: this.combo,
       squadCount: this.squadCount,
+      squadHp: Math.ceil(this.squadHp),
       weaponTier: this.weaponTier,
       skillCooldowns: { ...this.skillCooldowns },
       domainCharge: this.domainCharge,

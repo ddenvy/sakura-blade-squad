@@ -68,6 +68,41 @@ button:focus-visible { outline: 3px solid #ffba47; outline-offset: 2px; }
 }
 
 /* HUD */
+#squad-badge {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+  transform: translate3d(clamp(6px, calc(var(--x, 50vw) - 50%), calc(100vw - 100% - 6px)),
+    calc(var(--y, 60vh) - 100%), 0);
+  display: flex;
+  align-items: center;
+  width: max-content;
+  padding: 0 .66em;
+  height: 1.95em;
+  background: linear-gradient(#45254b, #211532);
+  border: 1px solid var(--gold);
+  border-radius: 2em;
+  box-shadow: inset 0 1px #fff1c422, 0 1px 3px #260c2e99;
+  font-size: clamp(13px, 1.8vh, 16px);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #fff5dc;
+}
+.squad-health {
+  display: flex;
+  align-items: center;
+  gap: .22em;
+  border-left: 1px solid #ffde9170;
+  margin-left: .5em;
+  padding-left: .45em;
+  color: white;
+}
+.squad-health svg { width: 1.1em; height: 1.1em; }
+#squad-hp { min-width: 2ch; text-align: center; }
+
 .hud {
   position: fixed;
   left: 0;
