@@ -83,7 +83,7 @@ export class RewardedAdService {
       all_cards: { zh: '全都要！3张咒印全收', en: 'Claim ALL 3 Seals!' },
       reroll_cards: { zh: '刷新咒印选择', en: 'Reroll Seal Choices' },
       triple_coins: { zh: '五倍咒币奖励 ×5', en: '5× Coin Reward Multiplier!' },
-      start_boost: { zh: '开局满编5人 + 满能领域', en: 'Start 5/5 Squad + 100% Domain' },
+      start_boost: { zh: '二阶武器 + 满能领域', en: 'Level 2 weapon + 100% Domain' },
       free_coins: { zh: '+180 咒币补给', en: '+180 Cursed Coins' },
       free_hero_lv: { zh: '免费升级当前英雄 +1 级', en: 'Free +1 Level for Active Hero' },
     };

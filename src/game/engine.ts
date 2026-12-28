@@ -214,7 +214,7 @@ export interface EngineCallbacks {
 const ROAD_HALF_WIDTH = 5.4;
 const PLAYER_Z = 8.5;
 const MAX_HEROES = 5;
-const HP_PER_HERO = 4;
+const ALLY_HP = 4;
 const MAX_HORDE_MINIONS = 420;
 const RUN_SCROLL_SPEED = 7.4;
 const STAGE_DURATION = 60;
@@ -383,8 +383,8 @@ export class CursedRushEngine {
   private targetPlayerX = 0;
   private prevPlayerX = 0;
   private squadCount = 1;
-  private squadHp = HP_PER_HERO;
-  private maxSquadHp = HP_PER_HERO;
+  private squadHp = 0;
+  private leaderHp = 0;
   private invulnTimer = 0;
   private weaponTier: WeaponTier = 0;
   private fireRateMult = 1;
@@ -562,9 +562,7 @@ export class CursedRushEngine {
     this.auraInst = new THREE.InstancedMesh(auraGeo, auraMat, MAX_HEROES);
 
     this.squadRoot.add(this.auraInst);
-    this.squadCount = Math.min(MAX_HEROES, 1 + this.save.upgrades.squad);
-    this.maxSquadHp = this.squadCount * HP_PER_HERO;
-    this.squadHp = this.maxSquadHp;
+    this.resetToChampion();
     this.squadBadge = createLabelSprite(`♥ ${this.squadHp}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
     this.squadBadge.renderOrder = 8;
     this.squadBadge.position.set(0, 2.9, PLAYER_Z);
@@ -1057,6 +1055,21 @@ export class CursedRushEngine {
 
   setSave(save: SaveData): void {
     this.save = save;
+    if (this.phase === 'menu') this.resetToChampion();
+  }
+
+  private get maxSquadHp(): number {
+    return this.squadCount > 0 ? this.leaderHp + (this.squadCount - 1) * ALLY_HP : 0;
+  }
+
+  private resetToChampion(): void {
+    const champ = this.save.selectedHero;
+    const level = this.save.heroLevels[champ] ?? 1;
+    const def = HERO_DEFS.find(hero => hero.id === champ) ?? HERO_DEFS[0];
+    // Keep purchased levels under the original save key, now as permanent HP.
+    this.leaderHp = def.baseHp + Math.floor((level - 1) / 2) + this.save.upgrades.squad;
+    this.squadCount = 1;
+    this.squadHp = this.leaderHp;
   }
 
   startStage(stage?: number, withAdBoost = false): void {
@@ -1071,13 +1084,8 @@ export class CursedRushEngine {
     this.playerX = 0;
     this.targetPlayerX = 0;
     this.prevPlayerX = 0;
-    this.squadCount = withAdBoost ? MAX_HEROES : Math.min(MAX_HEROES, 1 + this.save.upgrades.squad);
+    this.resetToChampion();
     const champ = this.save.selectedHero;
-    const champLv = this.save.heroLevels[champ] ?? 1;
-    const champDef = HERO_DEFS.find((h) => h.id === champ) ?? HERO_DEFS[0];
-    const hpPerHero = champDef.baseHp + Math.floor((champLv - 1) / 2);
-    this.maxSquadHp = this.squadCount * hpPerHero;
-    this.squadHp = this.maxSquadHp;
     this.invulnTimer = 0;
     this.weaponTier = withAdBoost ? 1 : 0;
     this.fireRateMult = champ === 'ninja' ? 1.2 : 1.0;
@@ -1126,9 +1134,7 @@ export class CursedRushEngine {
     if (this.phase !== 'defeat' || this.reviveUsed) return;
     this.reviveUsed = true;
     this.sound.unlock();
-    this.squadCount = Math.min(MAX_HEROES, Math.max(3, 1 + this.save.upgrades.squad));
-    this.maxSquadHp = this.squadCount * HP_PER_HERO;
-    this.squadHp = this.maxSquadHp;
+    this.resetToChampion();
     this.invulnTimer = 2.5;
     this.domainCharge = Math.min(100, this.domainCharge + 50);
     this.phase = 'playing';
@@ -1398,9 +1404,8 @@ export class CursedRushEngine {
   private addHero(delta: number): void {
     const prev = this.squadCount;
     this.squadCount = Math.max(1, Math.min(MAX_HEROES, this.squadCount + delta));
-    this.maxSquadHp = this.squadCount * HP_PER_HERO;
     if (this.squadCount > prev) {
-      this.squadHp = Math.min(this.maxSquadHp, this.squadHp + (this.squadCount - prev) * HP_PER_HERO);
+      this.squadHp = Math.min(this.maxSquadHp, this.squadHp + (this.squadCount - prev) * ALLY_HP);
     } else {
       this.squadHp = Math.min(this.maxSquadHp, this.squadHp + 3);
       this.damageMult *= 1.15;
@@ -1411,7 +1416,8 @@ export class CursedRushEngine {
     if (this.invulnTimer > 0) return;
     this.invulnTimer = this.stage === 1 ? 0.24 : 0.14;
     this.squadHp = Math.max(0, this.squadHp - amount);
-    this.squadCount = this.squadHp <= 0 ? 0 : Math.min(this.squadCount, Math.ceil(this.squadHp / HP_PER_HERO));
+    const alliesLeft = Math.ceil(Math.max(0, this.squadHp - this.leaderHp) / ALLY_HP);
+    this.squadCount = this.squadHp > 0 ? Math.min(this.squadCount, 1 + alliesLeft) : 0;
     this.cb.onDamageFlash();
   }
 
@@ -1440,9 +1446,7 @@ export class CursedRushEngine {
     this.domainTimer = 0;
     this.domainGroup.visible = false;
     this.resetGardenLighting();
-    this.squadCount = Math.min(MAX_HEROES, 1 + this.save.upgrades.squad);
-    this.maxSquadHp = this.squadCount * HP_PER_HERO;
-    this.squadHp = this.maxSquadHp;
+    this.resetToChampion();
     this.playerX = 0;
     this.targetPlayerX = 0;
     this.updateSquadInstances(0);

@@ -541,7 +541,7 @@ $('btn-play').addEventListener('click', () => {
   engine.startStage(save.stage, false);
 });
 
-// Ad Placement 1: Start Boost (5/5 Heroines + 100% Domain)
+// Ad Placement 1: Start Boost (level 2 weapon + 100% Domain)
 $('btn-play-ad').addEventListener('click', async () => {
   const ok = await ads.showRewarded('start_boost', save.lang);
   if (ok) {
