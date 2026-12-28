@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>樱刃少女团 · Sakura Blade Squad</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=ZCOOL+KuaiLe&family=ZCOOL+QingKe+HuangYou&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Top HUD -->
+      <div id="hud-top" class="hud hidden">
+        <div class="hud-row">
+          <button id="btn-pause" class="icon-btn" aria-label="Pause">II</button>
+          <button id="btn-mute" class="icon-btn" aria-label="Sound">🔊</button>
+          <div class="stage-pill">
+            <div id="stage-label" class="stage-label">第 1 关</div>
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+              <div class="progress-boss"></div>
+            </div>
+          </div>
+          <div class="score-box">
+            <div class="coin-chip">✦ <span id="hud-coins">0</span></div>
+            <div class="kill-chip"><span id="hud-kills">0</span></div>
+          </div>
+        </div>
+
+        <div id="combo-badge" class="combo-badge hidden">
+          <span id="combo-count">0</span>
+          <span id="combo-label" class="combo-label">COMBO</span>
+        </div>
+      </div>
+
+      <!-- Screen Impact Flash & Damage Vignette -->
+      <div id="fx-flash" class="fx-flash"></div>
+      <div id="fx-dmg" class="fx-dmg"></div>
+
+      <!-- Floating world label hint (weapon / domain / Black Flash) -->
+      <div id="banner-toast" class="banner-toast hidden"></div>
+
+      <!-- Bottom HUD: Fighting Techniques + Domain Ultimate -->
+      <div id="hud-bottom" class="hud hidden">
+        <div class="weapon-card">
+          <div id="weapon-name" class="weapon-name">咒力弹</div>
+          <div id="weapon-sub" class="weapon-sub">1阶 · 苍蓝</div>
+        </div>
+
+        <div class="skills-bar">
+          <button class="skill-btn skill-img-btn" id="skill-dash" data-skill="dash">
+            <img class="skill-art" src="./art/icon_skill_dash.png" alt="Dash" />
+            <span class="skill-cd" id="cd-dash"></span>
+            <span class="skill-key">1</span>
+            <span class="skill-txt" data-i18n="skillDash">苍·突进</span>
+          </button>
+          <button class="skill-btn skill-img-btn" id="skill-slash" data-skill="slash">
+            <img class="skill-art" src="./art/icon_skill_slash.png" alt="Slash" />
+            <span class="skill-cd" id="cd-slash"></span>
+            <span class="skill-key">2</span>
+            <span class="skill-txt" data-i18n="skillSlash">赫·斩击</span>
+          </button>
+          <button class="skill-btn skill-img-btn" id="skill-blackflash" data-skill="blackflash">
+            <img class="skill-art" src="./art/icon_skill_blackflash.png" alt="Black Flash" />
+            <span class="skill-cd" id="cd-blackflash"></span>
+            <span class="skill-key">3</span>
+            <span class="skill-txt" data-i18n="skillBlackFlash">黑闪</span>
+          </button>
+        </div>
+
+        <button id="btn-domain" class="domain-btn" disabled>
+          <span class="domain-ring"></span>
+          <span class="domain-title" id="domain-title">领域展开</span>
+          <span class="domain-pct" id="domain-pct">0%</span>
+        </button>
+      </div>
+
+      <!-- Animated Splash / Loading Screen -->
+      <div id="overlay-splash" class="splash-screen">
+        <div class="splash-bg"></div>
+        <div class="splash-content">
+          <div class="splash-logo">
+            <span class="title-glow">樱刃少女团</span>
+            <span class="title-sub">SAKURA BLADE SQUAD</span>
+          </div>
+          <div class="splash-loader">
+            <div id="splash-status" class="splash-status">正在召唤咒术小队...</div>
+            <div class="splash-bar-track">
+              <div id="splash-bar-fill" class="splash-bar-fill"></div>
+            </div>
+            <div id="splash-pct" class="splash-pct">0%</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Title / Premium Anime Main Menu Overlay -->
+      <div id="overlay-menu" class="menu-screen hidden">
+        <div class="menu-bg"></div>
+        <div class="menu-vignette"></div>
+
+        <div class="menu-topbar">
+          <div class="menu-chips">
+            <div class="coin-chip">✦ <span id="meta-coins">0</span></div>
+            <div class="record-chip">🏆 <span id="meta-best">0</span></div>
+          </div>
+          <div class="menu-right-tools">
+            <button id="btn-menu-mute" class="menu-sound-btn" aria-label="Sound">🔊</button>
+            <div class="lang-switch-inline">
+              <button id="btn-lang-zh" class="lang-btn active">中文</button>
+              <button id="btn-lang-en" class="lang-btn">EN</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="menu-header">
+          <div class="kicker" id="menu-kicker">咒术割草 · 动作跑酷</div>
+          <h1 class="title compact">
+            <span class="title-glow" id="menu-title-main">樱刃少女团</span>
+            <span class="title-sub" id="menu-subtitle">SAKURA BLADE SQUAD</span>
+          </h1>
+        </div>
+
+        <div class="menu-hero-stage">
+          <div class="hero-glow-aura"></div>
+          <img id="menu-hero-img" src="./art/menu_hero.png" alt="Heroine" class="menu-hero-img" />
+        </div>
+
+        <div class="champ-pills" id="champ-pills">
+          <button class="champ-pill active" data-hero="katana" id="champ-katana">
+            <img src="./art/ally_katana.png" alt="Katana" />
+            <span id="champ-katana-lv">Lv.1</span>
+          </button>
+          <button class="champ-pill" data-hero="mage" id="champ-mage">
+            <img src="./art/ally_mage.png" alt="Miko" />
+            <span id="champ-mage-lv">Lv.1</span>
+          </button>
+          <button class="champ-pill" data-hero="ninja" id="champ-ninja">
+            <img src="./art/ally_ninja.png" alt="Ninja" />
+            <span id="champ-ninja-lv">Lv.1</span>
+          </button>
+        </div>
+        <div class="champ-caption">
+          <span id="champ-name">樱刃 · 凛</span> · <span id="champ-role">近战斩击 · 破盾</span>
+        </div>
+
+        <div class="menu-dock">
+          <div class="level-picker">
+            <button id="btn-lvl-prev" class="lvl-arrow" aria-label="Previous level">◀</button>
+            <div class="lvl-info">
+              <div id="lvl-name" class="lvl-name">1/10 · 樱花神社</div>
+              <div id="lvl-sub" class="lvl-sub">春风初起 · 速度 1.00×</div>
+            </div>
+            <button id="btn-lvl-next" class="lvl-arrow" aria-label="Next level">▶</button>
+          </div>
+
+          <button id="btn-play" class="primary-btn">开始战斗</button>
+          <button id="btn-play-ad" class="ad-btn">▶ 满编开局 + 满大招 (广告)</button>
+          <div class="menu-dock-row two-col">
+            <button id="btn-heroes" class="secondary-btn">英雄养成</button>
+            <button id="btn-dojo" class="secondary-btn">强化升级</button>
+          </div>
+          <div class="controls-hint hidden" id="controls-hint"></div>
+        </div>
+      </div>
+
+      <!-- Hero Selection & Upgrade Menu Overlay -->
+      <div id="overlay-heroes" class="overlay hidden">
+        <div class="panel-card heroes-panel">
+          <div class="panel-header">
+            <h2 id="heroes-title">选择并强化英雄</h2>
+            <div class="coin-chip">✦ <span id="heroes-coins">0</span></div>
+          </div>
+          <div id="heroes-list" class="heroes-list"></div>
+          <button id="btn-heroes-ad" class="ad-btn">▶ 免费升1级 (看广告)</button>
+          <button id="btn-heroes-close" class="primary-btn">返回</button>
+        </div>
+      </div>
+
+      <!-- Dojo / Meta Upgrades Overlay -->
+      <div id="overlay-dojo" class="overlay hidden">
+        <div class="panel-card">
+          <div class="panel-header">
+            <h2 id="dojo-title">Святилище</h2>
+            <div class="coin-chip">✦ <span id="dojo-coins">0</span></div>
+          </div>
+          <div id="dojo-list" class="dojo-list"></div>
+          <button id="btn-dojo-ad" class="ad-btn">▶ +300 МОНЕТ (РЕКЛАМА)</button>
+          <button id="btn-dojo-close" class="primary-btn">НАЗАД</button>
+        </div>
+      </div>
+
+      <!-- Roguelite Card Pick Overlay -->
+      <div id="overlay-cards" class="overlay hidden">
+        <div class="cards-wrap">
+          <div class="cards-header">
+            <h2 id="cards-title">Выберите печать</h2>
+            <p id="cards-sub">Усиление на этот забег</p>
+          </div>
+          <div id="cards-grid" class="cards-grid"></div>
+          <div class="cards-ad-row">
+            <button id="btn-cards-all" class="ad-btn">▶ ВЗЯТЬ ВСЕ 3! (РЕКЛАМА)</button>
+            <button id="btn-cards-reroll" class="secondary-btn">▶ ОБНОВИТЬ (РЕКЛАМА)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pause Overlay -->
+      <div id="overlay-pause" class="overlay hidden">
+        <div class="panel-card small">
+          <h2 id="pause-title">Пауза</h2>
+          <button id="btn-resume" class="primary-btn">ПРОДОЛЖИТЬ</button>
+          <button id="btn-restart" class="secondary-btn">ЗАНОВО</button>
+          <button id="btn-quit" class="ghost-btn">В МЕНЮ</button>
+        </div>
+      </div>
+
+      <!-- Victory / Defeat Overlay -->
+      <div id="overlay-end" class="overlay hidden">
+        <div class="panel-card">
+          <div id="end-kicker" class="kicker">ПОБЕДА</div>
+          <h2 id="end-title">Проклятие очищено</h2>
+          <div class="end-stats">
+            <div class="meta-stat">
+              <span class="meta-k" id="end-kills-k">Убито</span>
+              <span class="meta-v" id="end-kills">0</span>
+            </div>
+            <div class="meta-stat">
+              <span class="meta-k" id="end-coins-k">Награда</span>
+              <span class="meta-v">✦ <span id="end-coins">0</span></span>
+            </div>
+            <div class="meta-stat">
+              <span class="meta-k" id="end-squad-k">Отряд</span>
+              <span class="meta-v" id="end-squad">0</span>
+            </div>
+          </div>
+          <button id="btn-end-ad" class="ad-btn hidden">▶ ВОСКРЕСНУТЬ (РЕКЛАМА)</button>
+          <button id="btn-end-next" class="primary-btn">ДАЛЬШЕ</button>
+          <button id="btn-end-dojo" class="secondary-btn">СВЯТИЛИЩЕ</button>
+        </div>
+      </div>
+
+      <!-- Simulated Rewarded Video Ad Overlay (WeChat wx.createRewardedVideoAd fallback) -->
+      <div id="overlay-ad" class="overlay hidden">
+        <div class="panel-card small ad-modal">
+          <div class="kicker">WECHAT REWARDED VIDEO</div>
+          <h2 id="ad-title">РЕКЛАМА ЗА НАГРАДУ</h2>
+          <p id="ad-desc" class="ad-desc">Бонус</p>
+          <div class="ad-bar-track">
+            <div id="ad-bar-fill" class="ad-bar-fill"></div>
+          </div>
+          <div id="ad-timer" class="ad-timer">2с...</div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

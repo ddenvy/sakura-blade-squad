@@ -1,0 +1,2720 @@
+import * as THREE from 'three';
+import { SoundEngine } from './audio';
+import { getLevelConfig, type LevelConfig } from './levels';
+import {
+  createBiomeSkyTexture,
+  createDomainCircleTexture,
+  createGateTexture,
+  createLabelSprite,
+  createRoadTexture,
+  updateGateTexture,
+  updateLabelSprite,
+  updateRoadTexture,
+} from './textures';
+import {
+  CARD_DEFS,
+  HERO_DEFS,
+  I18N,
+  type BarrelKind,
+  type CardDef,
+  type CardId,
+  type GamePhase,
+  type GateKind,
+  type HeroId,
+  type Lang,
+  type RunModifiers,
+  type SaveData,
+  type SkillId,
+  type WeaponTier,
+} from './types';
+
+interface GateEntity {
+  id: number;
+  x: number;
+  z: number;
+  width: number;
+  kind: GateKind;
+  value: number;
+  maxValueHint: number;
+  hitAccum: number;
+  stepCost: number;
+  group: THREE.Group;
+  panelTex: THREE.CanvasTexture;
+  panelMat: THREE.MeshBasicMaterial;
+  used: boolean;
+  hitFlash: number;
+  pairId: number;
+}
+
+type EnemyKind = 'blade' | 'runner' | 'tank' | 'bomber' | 'witch' | 'boss';
+
+interface EnemyEntity {
+  kind: EnemyKind;
+  x: number;
+  z: number;
+  speed: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  isElite: boolean;
+  isBoss: boolean;
+  freezeTimer: number;
+  hitFlash: number;
+  attackTimer: number;
+  bobOffset: number;
+  baseW: number;
+  baseH: number;
+  mesh?: THREE.Group;
+  sprite?: THREE.Sprite;
+  spriteMat?: THREE.SpriteMaterial;
+  hpSprite?: THREE.Sprite;
+}
+
+interface EnemyProjectile {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  life: number;
+  parried: boolean;
+  mesh: THREE.Mesh;
+}
+
+interface SlashWaveEntity {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  radius: number;
+  life: number;
+  mesh: THREE.Mesh;
+}
+
+interface LightningBolt {
+  line: THREE.Line;
+  life: number;
+  maxLife: number;
+}
+
+interface BarrelEntity {
+  x: number;
+  z: number;
+  hp: number;
+  maxHp: number;
+  kind: BarrelKind;
+  group: THREE.Group;
+  hpSprite: THREE.Sprite;
+  hitFlash: number;
+}
+
+interface BulletEntity {
+  style: HeroId;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  damage: number;
+  radius: number;
+  tier: WeaponTier;
+  bouncesLeft: number;
+  pierceLeft: number;
+  splashRadius: number;
+  homing: boolean;
+  life: number;
+  mesh: THREE.Mesh;
+}
+
+interface ParticleEntity {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+  mesh: THREE.Mesh;
+}
+
+interface RingWaveEntity {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  maxScale: number;
+}
+
+interface GardenProp {
+  group: THREE.Group;
+  swayPhase: number;
+  swayAmp: number;
+}
+
+interface PetalEntity {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  spinX: number;
+  spinY: number;
+  phase: number;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  stage: number;
+  levelName: string;
+  speedMult: number;
+  progress: number;
+  coinsRun: number;
+  kills: number;
+  combo: number;
+  squadCount: number;
+  weaponTier: WeaponTier;
+  skillCooldowns: Record<SkillId, number>;
+  domainCharge: number;
+  domainActive: boolean;
+  bossActive: boolean;
+  canRevive: boolean;
+}
+
+export interface EngineCallbacks {
+  onHudUpdate: (snap: HudSnapshot) => void;
+  onToast: (text: string) => void;
+  onSkillFlash: (kind: SkillId) => void;
+  onDamageFlash: () => void;
+  onShowCards: (cards: CardDef[]) => void;
+  onEnd: (victory: boolean, kills: number, rewardCoins: number, squadLeft: number) => void;
+}
+
+const ROAD_HALF_WIDTH = 5.4;
+const PLAYER_Z = 8.5;
+const MAX_HEROES = 5;
+const HP_PER_HERO = 4;
+const MAX_HORDE_MINIONS = 420;
+const RUN_SCROLL_SPEED = 7.4;
+const STAGE_DURATION = 60;
+
+const SKILL_CD_MAX: Record<SkillId, number> = {
+  dash: 3.2,
+  slash: 5.0,
+  blackflash: 6.8,
+};
+
+export class CursedRushEngine {
+  private canvas: HTMLCanvasElement;
+  private save: SaveData;
+  private cb: EngineCallbacks;
+  private sound = new SoundEngine();
+
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private renderer: THREE.WebGLRenderer;
+  private fog: THREE.FogExp2;
+  private camBaseY = 11.2;
+  private camBaseZ = 19.4;
+
+  private texLoader = new THREE.TextureLoader();
+  private allyTextures: THREE.Texture[] = [];
+  private hordeTextures: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.Texture>;
+  private eliteTex: THREE.Texture;
+  private bossTexCache = new Map<string, THREE.Texture>();
+  private relicTex: THREE.Texture;
+  private skyTex: THREE.Texture;
+
+  private roadTex: THREE.CanvasTexture;
+  private skyMesh!: THREE.Mesh;
+  private skyMat!: THREE.MeshBasicMaterial;
+  private dynamicSkyTex: THREE.Texture | null = null;
+  private grassMat!: THREE.MeshStandardMaterial;
+  private riverMat!: THREE.MeshStandardMaterial;
+  private railMat!: THREE.MeshStandardMaterial;
+  private toriiMat!: THREE.MeshStandardMaterial;
+  private lanternMat!: THREE.MeshStandardMaterial;
+  private envPropsGroup = new THREE.Group();
+  private toriiGroup: Array<{ group: THREE.Group; lanterns: THREE.Group[]; phase: number }> = [];
+  private gardenProps: GardenProp[] = [];
+  private petals: PetalEntity[] = [];
+  private levelCfg: LevelConfig = getLevelConfig(1);
+  private reviveUsed = false;
+  private checkpointCount = 0;
+
+  private squadRoot = new THREE.Group();
+  private allyInsts: THREE.InstancedMesh[] = [];
+  private auraInst: THREE.InstancedMesh;
+  private squadBadge: THREE.Sprite;
+
+  private hordeInsts: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.InstancedMesh>;
+  private minionShadowInst: THREE.InstancedMesh;
+
+  private dummy = new THREE.Object3D();
+  private tmpColor = new THREE.Color();
+  private castPulse = 0;
+  private dashLunge = 0;
+  private katanaSpinAngle = 0;
+  private katanaVortexGroup = new THREE.Group();
+  private katanaVortexMeshes: THREE.Mesh[] = [];
+  private katanaSpinActive = 0;
+
+  // Domain Expansion VFX (Hollow Purple Orb + Dome + Magic Circle)
+  private domainGroup = new THREE.Group();
+  private domainRingMesh: THREE.Mesh;
+  private domainBeamMesh: THREE.Mesh;
+  private domainDomeMesh: THREE.Mesh;
+  private hollowOrbMesh: THREE.Mesh;
+  private ambientLight: THREE.AmbientLight;
+  private dirLight: THREE.DirectionalLight;
+  private rimLight: THREE.PointLight;
+
+  // Shared geometries & drawn anime VFX materials for each heroine's signature attack!
+  private katanaWaveGeo = new THREE.PlaneGeometry(7.2, 7.2);
+  private mageOrbGeo = new THREE.PlaneGeometry(1.45, 1.45);
+  private ninjaFanGeo = new THREE.PlaneGeometry(1.32, 1.32);
+  private heroBulletMats: Record<HeroId, THREE.MeshBasicMaterial>;
+  private enemyOrbGeo = new THREE.SphereGeometry(0.45, 10, 10);
+  private slashArcGeo = new THREE.RingGeometry(1.1, 2.0, 20, 1, 0, Math.PI);
+  private particleGeo = new THREE.OctahedronGeometry(0.18, 0);
+  private ringGeo = new THREE.RingGeometry(0.7, 1.0, 28);
+  private shadowGeo = new THREE.CircleGeometry(0.58, 14);
+  private shadowMat = new THREE.MeshBasicMaterial({ color: '#3b2e4a', transparent: true, opacity: 0.34 });
+
+  // Entities
+  private gates: GateEntity[] = [];
+  private enemies: EnemyEntity[] = [];
+  private enemyOrbs: EnemyProjectile[] = [];
+  private slashWaves: SlashWaveEntity[] = [];
+  private bolts: LightningBolt[] = [];
+  private barrels: BarrelEntity[] = [];
+  private bullets: BulletEntity[] = [];
+  private particles: ParticleEntity[] = [];
+  private rings: RingWaveEntity[] = [];
+
+  // Simulation state
+  private phase: GamePhase = 'menu';
+  private stage = 1;
+  private elapsed = 0;
+  private playerX = 0;
+  private targetPlayerX = 0;
+  private prevPlayerX = 0;
+  private squadCount = 1;
+  private squadHp = HP_PER_HERO;
+  private maxSquadHp = HP_PER_HERO;
+  private invulnTimer = 0;
+  private weaponTier: WeaponTier = 0;
+  private fireRateMult = 1;
+  private damageMult = 1;
+  private cdMult = 1;
+  private fireTimer = 0;
+  private shotCounter = 0;
+  private spawnWaveTimer = 0;
+  private gateSpawnTimer = 0;
+  private barrelSpawnTimer = 0;
+  private kills = 0;
+  private coinsRun = 0;
+  private combo = 0;
+  private comboTimer = 0;
+  private domainCharge = 0;
+  private domainTimer = 0;
+  private skillCooldowns: Record<SkillId, number> = { dash: 0, slash: 0, blackflash: 0 };
+  private checkpointDone = false;
+  private bossSpawned = false;
+  private bossAlive = false;
+  private screenShake = 0;
+  private hitstopTimer = 0;
+  private nextId = 1;
+  private hudEmitTimer = 0;
+  private animTime = 0;
+
+  private mods: RunModifiers = {
+    ricochet: 0,
+    lightning: 0,
+    shadowClone: 0,
+    rapidFire: 0,
+    purpleAmp: 0,
+    magnetShield: 0,
+  };
+
+  // Input state
+  private dragging = false;
+  private dragStartX = 0;
+  private dragStartPlayerX = 0;
+  private keys = new Set<string>();
+  private rafId = 0;
+  private lastFrame = 0;
+
+  constructor(canvas: HTMLCanvasElement, save: SaveData, cb: EngineCallbacks) {
+    this.canvas = canvas;
+    this.save = save;
+    this.cb = cb;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#ffdce8');
+    this.fog = new THREE.FogExp2('#f7d9e8', 0.0082);
+    this.scene.fog = this.fog;
+
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(52, w / h, 0.1, 195);
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.updateCameraProjection(w, h);
+
+    this.allyTextures = [
+      this.loadArtTexture('./art/ally_katana.png'),
+      this.loadArtTexture('./art/ally_mage.png'),
+      this.loadArtTexture('./art/ally_ninja.png'),
+    ];
+    this.hordeTextures = {
+      blade: this.loadArtTexture('./art/enemy_blade.png'),
+      runner: this.loadArtTexture('./art/enemy_runner.png'),
+      tank: this.loadArtTexture('./art/enemy_tank.png'),
+      bomber: this.loadArtTexture('./art/enemy_bomber.png'),
+    };
+    this.eliteTex = this.loadArtTexture('./art/enemy_witch.png');
+    this.relicTex = this.loadArtTexture('./art/chibi_chest.png');
+    this.skyTex = this.loadArtTexture('./art/sakura_sky.jpg');
+
+    this.ambientLight = new THREE.AmbientLight('#fff4eb', 1.15);
+    this.scene.add(this.ambientLight);
+
+    this.dirLight = new THREE.DirectionalLight('#fff7dc', 1.45);
+    this.dirLight.position.set(12, 24, 16);
+    this.scene.add(this.dirLight);
+
+    this.rimLight = new THREE.PointLight('#7dd3fc', 1.5, 28);
+    this.rimLight.position.set(0, 4.5, PLAYER_Z - 1);
+    this.scene.add(this.rimLight);
+
+    this.katanaWaveGeo.rotateX(-Math.PI / 2);
+    this.mageOrbGeo.rotateX(-Math.PI / 2.6);
+    this.ninjaFanGeo.rotateX(-Math.PI / 2.2);
+    const katanaSpinTex = this.loadArtTexture('./art/vfx_katana_spin.png');
+    const mageTalismanTex = this.loadArtTexture('./art/vfx_mage_talisman.png');
+    const ninjaFanTex = this.loadArtTexture('./art/vfx_ninja_fan.png');
+    this.heroBulletMats = {
+      katana: new THREE.MeshBasicMaterial({
+        map: katanaSpinTex,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+      mage: new THREE.MeshBasicMaterial({
+        map: mageTalismanTex,
+        transparent: true,
+        alphaTest: 0.15,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+      ninja: new THREE.MeshBasicMaterial({
+        map: ninjaFanTex,
+        transparent: true,
+        alphaTest: 0.15,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    };
+
+    this.roadTex = createRoadTexture(this.levelCfg);
+    this.scene.add(this.envPropsGroup);
+    this.buildGardenEnvironment();
+    this.buildFallingPetals();
+    this.applyBiome(this.save.stage);
+
+    // 3 Different Anime Girl Fighter InstancedMeshes (max 5 heroes total, cleanly spaced!)
+    const spriteGeo = new THREE.PlaneGeometry(2.15, 1.9);
+    for (const tex of this.allyTextures) {
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        alphaTest: 0.3,
+        side: THREE.DoubleSide,
+      });
+      const inst = new THREE.InstancedMesh(spriteGeo, mat, MAX_HEROES);
+      inst.count = 0;
+      this.allyInsts.push(inst);
+      this.squadRoot.add(inst);
+    }
+
+    const auraGeo = new THREE.RingGeometry(0.42, 0.65, 18);
+    auraGeo.rotateX(-Math.PI / 2);
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.auraInst = new THREE.InstancedMesh(auraGeo, auraMat, MAX_HEROES);
+
+    this.squadRoot.add(this.auraInst);
+    this.squadCount = Math.min(MAX_HEROES, 1 + this.save.upgrades.squad);
+    this.maxSquadHp = this.squadCount * HP_PER_HERO;
+    this.squadHp = this.maxSquadHp;
+    this.squadBadge = createLabelSprite(`♥ ${this.squadHp}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
+    this.squadBadge.position.set(0, 2.9, PLAYER_Z);
+    this.scene.add(this.squadRoot, this.squadBadge);
+
+    // 360-degree Drawn Anime Katana Spin Vortex Blades (using vfx_katana_spin.png!)
+    for (let k = 0; k < MAX_HEROES; k++) {
+      const bladeMesh = new THREE.Mesh(this.katanaWaveGeo, this.heroBulletMats.katana);
+      bladeMesh.visible = false;
+      this.katanaVortexMeshes.push(bladeMesh);
+      this.katanaVortexGroup.add(bladeMesh);
+    }
+    this.scene.add(this.katanaVortexGroup);
+
+    // 4 Horde Minion InstancedMeshes (Blade, Fast Zigzag Runner, Heavy Shield Tank, Chain-Exploding Bomber!)
+    const makeHordeInst = (tex: THREE.Texture, w: number, h: number) => {
+      const geo = new THREE.PlaneGeometry(w, h);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        alphaTest: 0.25,
+        side: THREE.DoubleSide,
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, MAX_HORDE_MINIONS);
+      inst.count = 0;
+      this.scene.add(inst);
+      return inst;
+    };
+
+    this.hordeInsts = {
+      blade: makeHordeInst(this.hordeTextures.blade, 2.0, 1.9),
+      runner: makeHordeInst(this.hordeTextures.runner, 1.65, 1.8),
+      tank: makeHordeInst(this.hordeTextures.tank, 2.1, 2.65),
+      bomber: makeHordeInst(this.hordeTextures.bomber, 1.7, 2.3),
+    };
+
+    const mShadowGeo = new THREE.CircleGeometry(0.55, 12);
+    mShadowGeo.rotateX(-Math.PI / 2);
+    this.minionShadowInst = new THREE.InstancedMesh(mShadowGeo, this.shadowMat, MAX_HORDE_MINIONS);
+    this.minionShadowInst.count = 0;
+    this.scene.add(this.minionShadowInst);
+
+    // Domain Expansion VFX + Hollow Purple Orb
+    const circleTex = createDomainCircleTexture();
+    const ringMat = new THREE.MeshBasicMaterial({
+      map: circleTex,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.domainRingMesh = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), ringMat);
+    this.domainRingMesh.rotation.x = -Math.PI / 2;
+    this.domainRingMesh.position.set(0, 0.14, -4);
+
+    const beamGeo = new THREE.CylinderGeometry(1.4, 2.0, 88, 16, 1, true);
+    beamGeo.rotateX(Math.PI / 2);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: '#d946ef',
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.domainBeamMesh = new THREE.Mesh(beamGeo, beamMat);
+    this.domainBeamMesh.position.set(0, 1.45, -36);
+
+    this.hollowOrbMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(2.1, 18, 18),
+      new THREE.MeshBasicMaterial({ color: '#c084fc', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
+    );
+    this.hollowOrbMesh.position.set(0, 2.0, 2);
+
+    const domeGeo = new THREE.SphereGeometry(30, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
+    const domeMat = new THREE.MeshBasicMaterial({
+      color: '#a855f7',
+      wireframe: true,
+      transparent: true,
+      opacity: 0.28,
+    });
+    this.domainDomeMesh = new THREE.Mesh(domeGeo, domeMat);
+    this.domainDomeMesh.position.set(0, -1, 0);
+
+    this.domainGroup.add(this.domainRingMesh, this.domainBeamMesh, this.hollowOrbMesh, this.domainDomeMesh);
+    this.domainGroup.visible = false;
+    this.scene.add(this.domainGroup);
+
+    this.updateSquadInstances(0);
+    this.bindEvents();
+    this.lastFrame = performance.now();
+    this.loop(this.lastFrame);
+  }
+
+  private updateCameraProjection(w: number, h: number): void {
+    const aspect = w / Math.max(1, h);
+    this.camera.aspect = aspect;
+    if (aspect < 0.78) {
+      const t = THREE.MathUtils.clamp((0.78 - aspect) / 0.35, 0, 1);
+      this.camera.fov = THREE.MathUtils.lerp(56, 68, t);
+      this.camBaseY = THREE.MathUtils.lerp(12.2, 14.2, t);
+      this.camBaseZ = THREE.MathUtils.lerp(20.6, 23.4, t);
+    } else {
+      this.camera.fov = 52;
+      this.camBaseY = 11.2;
+      this.camBaseZ = 19.4;
+    }
+    this.camera.position.set(0, this.camBaseY, this.camBaseZ);
+    this.camera.lookAt(0, 1.0, -2.5);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private loadArtTexture(url: string): THREE.Texture {
+    const tex = this.texLoader.load(url);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    return tex;
+  }
+
+  private buildGardenEnvironment(): void {
+    this.skyMat = new THREE.MeshBasicMaterial({ map: this.skyTex, fog: false, depthWrite: false });
+    this.skyMesh = new THREE.Mesh(new THREE.PlaneGeometry(156, 88), this.skyMat);
+    this.skyMesh.position.set(0, 26, -102);
+    this.scene.add(this.skyMesh);
+
+    const road = new THREE.Mesh(
+      new THREE.PlaneGeometry(ROAD_HALF_WIDTH * 2, 136),
+      new THREE.MeshStandardMaterial({ map: this.roadTex, roughness: 0.78, metalness: 0.08 })
+    );
+    road.rotation.x = -Math.PI / 2;
+    road.position.set(0, 0, -40);
+    this.scene.add(road);
+
+    this.railMat = new THREE.MeshStandardMaterial({ color: '#d9534f', roughness: 0.55 });
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.42, 136), this.railMat);
+      rail.position.set(side * (ROAD_HALF_WIDTH + 0.14), 0.21, -40);
+      this.scene.add(rail);
+    }
+
+    this.grassMat = new THREE.MeshStandardMaterial({ color: '#78cf68', roughness: 0.9 });
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(190, 180), this.grassMat);
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.set(0, -0.06, -45);
+    this.scene.add(grass);
+
+    this.riverMat = new THREE.MeshStandardMaterial({
+      color: '#67d8e8',
+      emissive: '#38bdf8',
+      emissiveIntensity: 0.22,
+      roughness: 0.2,
+    });
+    for (const side of [-1, 1]) {
+      const pond = new THREE.Mesh(new THREE.PlaneGeometry(16, 150), this.riverMat);
+      pond.rotation.x = -Math.PI / 2;
+      pond.position.set(side * 20, -0.02, -40);
+      this.scene.add(pond);
+    }
+
+    this.toriiMat = new THREE.MeshStandardMaterial({ color: '#e63946', roughness: 0.48 });
+    const darkCapMat = new THREE.MeshStandardMaterial({ color: '#2b2d42', roughness: 0.6 });
+    this.lanternMat = new THREE.MeshStandardMaterial({
+      color: '#fff1c1',
+      emissive: '#ffb703',
+      emissiveIntensity: 0.85,
+    });
+
+    for (let i = 0; i < 5; i++) {
+      const g = new THREE.Group();
+      const leftPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8.2, 10), this.toriiMat);
+      leftPillar.position.set(-ROAD_HALF_WIDTH - 1.0, 3.9, 0);
+      const rightPillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 8.2, 10), this.toriiMat);
+      rightPillar.position.set(ROAD_HALF_WIDTH + 1.0, 3.9, 0);
+      const topBeam = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF_WIDTH + 2.4) * 2, 0.52, 0.68), this.toriiMat);
+      topBeam.position.set(0, 7.6, 0);
+      const capBeam = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF_WIDTH + 2.7) * 2, 0.22, 0.8), darkCapMat);
+      capBeam.position.set(0, 7.95, 0);
+      const subBeam = new THREE.Mesh(new THREE.BoxGeometry((ROAD_HALF_WIDTH + 1.6) * 2, 0.34, 0.48), this.toriiMat);
+      subBeam.position.set(0, 6.45, 0);
+      g.add(leftPillar, rightPillar, topBeam, capBeam, subBeam);
+
+      const lanterns: THREE.Group[] = [];
+      for (const lx of [-ROAD_HALF_WIDTH + 0.5, ROAD_HALF_WIDTH - 0.5]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(lx, 6.3, 0);
+        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.65, 6), darkCapMat);
+        cord.position.y = -0.32;
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 10), this.lanternMat);
+        body.scale.set(0.95, 1.25, 0.95);
+        body.position.y = -0.9;
+        const rimTop = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.1, 10), this.toriiMat);
+        rimTop.position.y = -0.5;
+        const rimBot = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 10), this.toriiMat);
+        rimBot.position.y = -1.3;
+        pivot.add(cord, body, rimTop, rimBot);
+        g.add(pivot);
+        lanterns.push(pivot);
+      }
+
+      g.position.z = -i * 26;
+      this.scene.add(g);
+      this.toriiGroup.push({ group: g, lanterns, phase: i * 1.3 });
+    }
+  }
+
+  public applyBiome(stage: number): void {
+    const cfg = getLevelConfig(stage);
+    this.levelCfg = cfg;
+
+    // Update sky backdrop (custom painted art for Lv1 & Lv7, bespoke procedural anime sky for all others)
+    if (this.dynamicSkyTex) {
+      this.dynamicSkyTex.dispose();
+      this.dynamicSkyTex = null;
+    }
+    if (cfg.customSkyUrl) {
+      this.skyMat.map = this.loadArtTexture(cfg.customSkyUrl);
+    } else {
+      this.dynamicSkyTex = createBiomeSkyTexture(cfg);
+      this.skyMat.map = this.dynamicSkyTex;
+    }
+    this.skyMat.needsUpdate = true;
+
+    // Update road, fog, lights, rivers, torii
+    updateRoadTexture(this.roadTex, cfg);
+    this.scene.background = new THREE.Color(cfg.fogColor);
+    this.fog.color.set(cfg.fogColor);
+    this.fog.density = cfg.fogDensity;
+    this.ambientLight.color.set(cfg.ambientColor);
+    this.ambientLight.intensity = cfg.ambientIntensity;
+    this.dirLight.color.set(cfg.dirColor);
+    this.grassMat.color.set(cfg.grassColor);
+    this.riverMat.color.set(cfg.riverColor);
+    this.riverMat.emissive.set(cfg.riverEmissive);
+    this.riverMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.95 : cfg.propStyle === 'void' ? 0.55 : 0.2;
+    this.railMat.color.set(cfg.toriiColor);
+    this.toriiMat.color.set(cfg.toriiColor);
+    this.toriiMat.emissive.set(cfg.propStyle === 'hell' ? '#ff2a00' : '#000000');
+    this.toriiMat.emissiveIntensity = cfg.propStyle === 'hell' ? 0.45 : 0;
+    this.lanternMat.emissive.set(cfg.lanternColor);
+
+    // Recolor fluttering petals / embers / snow
+    this.petals.forEach((p, idx) => {
+      (p.mesh.material as THREE.MeshBasicMaterial).color.set(cfg.petalColors[idx % cfg.petalColors.length]);
+      p.vy = cfg.propStyle === 'hell' || cfg.propStyle === 'void' ? 1.4 + Math.random() * 1.2 : -1.1 - Math.random() * 0.9;
+    });
+
+    // Rebuild flanking 3D biome props (Sakura / Bamboo / Snow / Neon / Cloud / Void / HELL!)
+    while (this.envPropsGroup.children.length > 0) {
+      this.envPropsGroup.remove(this.envPropsGroup.children[0]);
+    }
+    this.gardenProps = [];
+
+    const trunkMat = new THREE.MeshStandardMaterial({ color: cfg.trunkColor, roughness: 0.8 });
+    const canopyMats = cfg.canopyColors.map(
+      (col) =>
+        new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: cfg.propStyle === 'hell' || cfg.propStyle === 'void' || cfg.propStyle === 'neon' ? col : '#000000',
+          emissiveIntensity: cfg.propStyle === 'hell' ? 0.65 : cfg.propStyle === 'void' || cfg.propStyle === 'neon' ? 0.4 : 0,
+          roughness: 0.65,
+        })
+    );
+
+    for (let i = 0; i < 24; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const z = -98 + Math.floor(i / 2) * 10.5;
+      const prop = new THREE.Group();
+
+      if (cfg.propStyle === 'hell') {
+        // MAGICAL HELL: jagged obsidian demon spikes + glowing magma crystal core + flame braziers!
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(1.1, 7.5, 5), trunkMat);
+        spike.position.y = 3.7;
+        spike.rotation.z = side * -0.18;
+        const subSpike = new THREE.Mesh(new THREE.ConeGeometry(0.65, 4.2, 5), trunkMat);
+        subSpike.position.set(side * -0.9, 2.0, 0.5);
+        subSpike.rotation.z = side * 0.25;
+        const flameOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.95, 0), canopyMats[i % canopyMats.length]);
+        flameOrb.position.set(0, 6.4, 0);
+        prop.add(spike, subSpike, flameOrb);
+      } else if (cfg.propStyle === 'void') {
+        // Floating purple arcane crystals
+        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.6, 0), canopyMats[i % canopyMats.length]);
+        crystal.scale.set(0.75, 2.2, 0.75);
+        crystal.position.y = 3.6 + (i % 3) * 0.7;
+        prop.add(crystal);
+      } else if (cfg.propStyle === 'bamboo') {
+        // Tall swaying emerald bamboo stalks
+        for (let b = 0; b < 3; b++) {
+          const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 8.5, 7), trunkMat);
+          stalk.position.set((b - 1) * 0.75, 4.2, (b % 2) * 0.4);
+          prop.add(stalk);
+        }
+        const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(1.6, 1), canopyMats[i % canopyMats.length]);
+        tuft.position.set(0, 7.8, 0);
+        tuft.scale.set(1.2, 0.7, 1.2);
+        prop.add(tuft);
+      } else if (cfg.propStyle === 'snow') {
+        // Frosted crystalline pine trees
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.36, 2.6, 7), trunkMat);
+        trunk.position.y = 1.3;
+        const c1 = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3.4, 7), canopyMats[0]);
+        c1.position.y = 3.3;
+        const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.8, 7), canopyMats[1]);
+        c2.position.y = 5.2;
+        prop.add(trunk, c1, c2);
+      } else if (cfg.propStyle === 'neon') {
+        // Cyber-Tokyo neon skyscrapers
+        const bh = 10 + (i % 4) * 5;
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(3.4, bh, 3.4), trunkMat);
+        tower.position.y = bh / 2;
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.45, 3.55), canopyMats[i % canopyMats.length]);
+        strip.position.y = bh - 1.2;
+        prop.add(tower, strip);
+      } else if (cfg.propStyle === 'cloud') {
+        // Golden celestial pillars + fluffy cloud puffs
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 5.5, 10), trunkMat);
+        pillar.position.y = 2.75;
+        const cloud = new THREE.Mesh(new THREE.IcosahedronGeometry(1.9, 1), canopyMats[i % canopyMats.length]);
+        cloud.position.y = 5.6;
+        cloud.scale.set(1.3, 0.75, 1.1);
+        prop.add(pillar, cloud);
+      } else {
+        // Blooming Sakura / Peach / Autumn Maple Trees
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 3.6, 8), trunkMat);
+        trunk.position.y = 1.8;
+        prop.add(trunk);
+        const offsets = [
+          [0, 4.3, 0, 2.2],
+          [-1.3, 3.7, 0.5, 1.55],
+          [1.35, 3.8, -0.4, 1.65],
+          [0.2, 4.9, 0.9, 1.45],
+        ];
+        offsets.forEach(([cx, cy, cz, r], idx) => {
+          const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), canopyMats[(i + idx) % canopyMats.length]);
+          puff.position.set(cx, cy, cz);
+          puff.scale.set(1.08, 0.86, 1.05);
+          prop.add(puff);
+        });
+      }
+
+      const sc = 0.85 + (i % 3) * 0.18;
+      prop.scale.setScalar(sc);
+      prop.position.set(side * (ROAD_HALF_WIDTH + 3.0 + (i % 3) * 1.4), 0, z);
+      this.envPropsGroup.add(prop);
+      this.gardenProps.push({
+        group: prop,
+        swayPhase: i * 0.9,
+        swayAmp: cfg.propStyle === 'neon' ? 0.0 : cfg.propStyle === 'hell' ? 0.025 : 0.05,
+      });
+    }
+  }
+
+  private buildFallingPetals(): void {
+    const petalGeo = new THREE.PlaneGeometry(0.32, 0.2);
+    const petalMats = [
+      new THREE.MeshBasicMaterial({ color: '#ffb7d5', side: THREE.DoubleSide, transparent: true, opacity: 0.9 }),
+      new THREE.MeshBasicMaterial({ color: '#ffd9e8', side: THREE.DoubleSide, transparent: true, opacity: 0.88 }),
+      new THREE.MeshBasicMaterial({ color: '#ff96c0', side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
+    ];
+
+    for (let i = 0; i < 65; i++) {
+      const mesh = new THREE.Mesh(petalGeo, petalMats[i % petalMats.length]);
+      mesh.position.set((Math.random() - 0.5) * 24, 1 + Math.random() * 14, -45 + Math.random() * 68);
+      mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      this.scene.add(mesh);
+      this.petals.push({
+        mesh,
+        vx: -1.6 - Math.random() * 1.4,
+        vy: -1.1 - Math.random() * 0.9,
+        vz: 2.5 + Math.random() * 2.5,
+        spinX: 1.5 + Math.random() * 2.5,
+        spinY: 1.2 + Math.random() * 2.2,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  setSave(save: SaveData): void {
+    this.save = save;
+  }
+
+  startStage(stage?: number, withAdBoost = false): void {
+    this.sound.unlock();
+    this.clearDynamicEntities();
+    this.stage = Math.max(1, Math.min(10, stage ?? this.save.stage));
+    this.applyBiome(this.stage);
+    this.sound.setBgmDucked(false);
+    this.sound.playBgm(this.stage);
+    this.phase = 'playing';
+    this.elapsed = 0;
+    this.playerX = 0;
+    this.targetPlayerX = 0;
+    this.prevPlayerX = 0;
+    this.squadCount = withAdBoost ? MAX_HEROES : Math.min(MAX_HEROES, 1 + this.save.upgrades.squad);
+    const champ = this.save.selectedHero;
+    const champLv = this.save.heroLevels[champ] ?? 1;
+    const champDef = HERO_DEFS.find((h) => h.id === champ) ?? HERO_DEFS[0];
+    const hpPerHero = champDef.baseHp + Math.floor((champLv - 1) / 2);
+    this.maxSquadHp = this.squadCount * hpPerHero;
+    this.squadHp = this.maxSquadHp;
+    this.invulnTimer = 0;
+    this.weaponTier = withAdBoost ? 1 : 0;
+    this.fireRateMult = champ === 'ninja' ? 1.2 : 1.0;
+    this.damageMult = 1 + this.save.upgrades.damage * 0.15;
+    this.cdMult = Math.max(0.4, (1 - (this.save.upgrades.cooldown ?? 0) * 0.05) * (champ === 'ninja' ? 0.85 : 1.0));
+    this.fireTimer = 0;
+    this.shotCounter = 0;
+    this.spawnWaveTimer = 1.6 / this.levelCfg.speedMult;
+    this.gateSpawnTimer = 4.2 / this.levelCfg.speedMult;
+    this.barrelSpawnTimer = 7.0 / this.levelCfg.speedMult;
+    this.kills = 0;
+    this.coinsRun = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.domainCharge = withAdBoost ? 100 : 0;
+    this.domainTimer = 0;
+    this.skillCooldowns = { dash: 0, slash: 0, blackflash: 0 };
+    this.checkpointDone = false;
+    this.checkpointCount = 0;
+    this.reviveUsed = false;
+    this.bossSpawned = false;
+    this.bossAlive = false;
+    this.domainGroup.visible = false;
+    this.resetGardenLighting();
+    this.mods = {
+      ricochet: 0,
+      lightning: 0,
+      shadowClone: 0,
+      rapidFire: 0,
+      purpleAmp: 0,
+      magnetShield: 0,
+    };
+
+    // Big dense opening horde right away (14 on Lv1, scaling huge on Lv2-10!)
+    this.spawnGatePair(-13, true);
+    this.spawnHordeWave(-42, Math.round(14 * this.levelCfg.hordeMult));
+    this.updateSquadInstances(0);
+    this.emitHud();
+  }
+
+  public reviveFromAd(): void {
+    if (this.phase !== 'defeat' || this.reviveUsed) return;
+    this.reviveUsed = true;
+    this.sound.unlock();
+    this.squadCount = Math.min(MAX_HEROES, Math.max(3, 1 + this.save.upgrades.squad));
+    this.maxSquadHp = this.squadCount * HP_PER_HERO;
+    this.squadHp = this.maxSquadHp;
+    this.invulnTimer = 2.5;
+    this.domainCharge = Math.min(100, this.domainCharge + 50);
+    this.phase = 'playing';
+
+    // Clear enemy projectiles & knock back/blast nearby enemies!
+    for (const o of this.enemyOrbs) this.scene.remove(o.mesh);
+    this.enemyOrbs = [];
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const en = this.enemies[i];
+      if (!en.isBoss && en.z > -18) {
+        if (en.spriteMat) en.spriteMat.dispose();
+        if (en.mesh) this.scene.remove(en.mesh);
+        this.enemies.splice(i, 1);
+      } else if (en.isBoss) {
+        en.z = Math.min(en.z, -20);
+      }
+    }
+    this.spawnRing(this.playerX, 0.4, PLAYER_Z, '#fbbf24', 14);
+    this.sound.setBgmDucked(false);
+    this.sound.playDomain();
+    this.updateSquadInstances(this.animTime);
+    this.emitHud();
+  }
+
+  public startMenuMusic(): void {
+    this.sound.unlock();
+    this.sound.setBgmDucked(false);
+    this.sound.playMenuBgm();
+  }
+
+  public toggleMute(): boolean {
+    const next = !this.sound.isMuted();
+    this.sound.setMuted(next);
+    return next;
+  }
+
+  public setBgmDucked(ducked: boolean): void {
+    this.sound.setBgmDucked(ducked);
+  }
+
+  public applyAllCards(ids: CardId[]): void {
+    for (const id of ids) {
+      this.mods[id] += 1;
+      if (id === 'shadowClone') {
+        this.addHero(1);
+        this.cdMult *= 0.85;
+      } else if (id === 'rapidFire') {
+        this.fireRateMult *= 1.3;
+      } else if (id === 'purpleAmp') {
+        this.damageMult *= 1.4;
+      }
+    }
+    this.spawnRing(this.playerX, 0.35, PLAYER_Z, '#fbbf24', 7.5);
+    this.sound.playDomain();
+    this.sound.setBgmDucked(false);
+    this.phase = 'playing';
+    this.emitHud();
+  }
+
+  public rerollCards(): void {
+    if (this.phase !== 'cards') return;
+    this.openCardSelection();
+  }
+
+  private resetGardenLighting(): void {
+    this.fog.color.set(this.levelCfg.fogColor);
+    this.ambientLight.color.set(this.levelCfg.ambientColor);
+    this.ambientLight.intensity = this.levelCfg.ambientIntensity;
+  }
+
+  // ===== ACTIVE FIGHTING TECHNIQUES =====
+  useSkill(skill: SkillId): void {
+    if (this.phase !== 'playing' || this.skillCooldowns[skill] > 0 || this.squadCount <= 0) return;
+    this.sound.unlock();
+    this.skillCooldowns[skill] = SKILL_CD_MAX[skill] * this.cdMult;
+    this.sound.playSkill(skill);
+    this.cb.onSkillFlash(skill);
+
+    const t = I18N[this.save.lang];
+    const power = (1 + Math.pow(Math.max(1, this.squadCount) - 1, 0.44) * 0.25) * this.damageMult;
+
+    if (skill === 'dash') {
+      // 1. Azure Dash Shockwave: knocks back horde + PARRIES enemy orbs!
+      this.dashLunge = 1.0;
+      this.screenShake = Math.max(this.screenShake, 0.55);
+      this.hitstopTimer = 0.04;
+      this.cb.onToast(t.dashToast);
+      this.spawnRing(this.playerX, 0.4, PLAYER_Z - 1.5, '#38bdf8', 9.5);
+      this.spawnSparks(this.playerX, 1.4, PLAYER_Z - 2.0, '#38bdf8', 22);
+
+      // Parry all enemy projectiles within range!
+      let parriedCount = 0;
+      for (const orb of this.enemyOrbs) {
+        if (!orb.parried && orb.z > PLAYER_Z - 13 && orb.z < PLAYER_Z + 3) {
+          orb.parried = true;
+          orb.vz = -42;
+          orb.vx = -orb.vx * 0.5;
+          (orb.mesh.material as THREE.MeshBasicMaterial).color.set('#38bdf8');
+          this.spawnRing(orb.x, 1.0, orb.z, '#7dd3fc', 3.0);
+          parriedCount++;
+        }
+      }
+      if (parriedCount > 0) {
+        this.domainCharge = Math.min(100, this.domainCharge + parriedCount * 8);
+      }
+
+      // Knockback + damage close horde
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const en = this.enemies[i];
+        if (en.z > PLAYER_Z - 15 && en.z < PLAYER_Z + 2.5 && Math.abs(en.x - this.playerX) < 5.5) {
+          if (!en.isBoss) en.z -= 7.5;
+          this.damageEnemy(en, i, 55 * power, '#38bdf8');
+        }
+      }
+    } else if (skill === 'slash') {
+      // 2. Crimson Triple Cross-Slash: 3 giant glowing crescent waves slicing through the entire horde!
+      this.castPulse = 1.6;
+      this.screenShake = Math.max(this.screenShake, 0.65);
+      this.hitstopTimer = 0.05;
+      this.cb.onToast(t.slashToast);
+
+      const slashChampMult = this.save.selectedHero === 'katana' ? 1.25 : 1.0;
+      const angles = [-0.28, 0, 0.28];
+      for (const ang of angles) {
+        const mat = new THREE.MeshBasicMaterial({
+          color: '#fb7185',
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.95,
+        });
+        const mesh = new THREE.Mesh(this.slashArcGeo, mat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.rotation.z = ang;
+        mesh.position.set(this.playerX, 1.0, PLAYER_Z - 1.5);
+        this.scene.add(mesh);
+
+        this.slashWaves.push({
+          x: this.playerX,
+          z: PLAYER_Z - 1.5,
+          vx: Math.sin(ang) * 14,
+          vz: -36,
+          damage: 78 * power * slashChampMult,
+          radius: 2.3,
+          life: 1.4,
+          mesh,
+        });
+      }
+    } else {
+      // 3. BLACK FLASH! Signature Jujutsu impact frame + 3D black-crimson lightning bolts!
+      this.castPulse = 2.0;
+      this.screenShake = 1.0;
+      this.hitstopTimer = 0.11;
+      this.cb.onToast(t.blackFlashToast);
+      this.domainCharge = Math.min(100, this.domainCharge + 22);
+      this.spawnRing(this.playerX, 0.35, PLAYER_Z - 2, '#f43f5e', 12);
+
+      // Strike up to 8 closest/most dangerous enemies with 3D jagged lightning bolts!
+      const targets = [...this.enemies]
+        .sort((a, b) => (b.isBoss ? 100 : b.z) - (a.isBoss ? 100 : a.z))
+        .slice(0, 8);
+
+      for (const target of targets) {
+        const idx = this.enemies.indexOf(target);
+        if (idx === -1) continue;
+        this.spawnLightningBolt(
+          new THREE.Vector3(this.playerX, 1.4, PLAYER_Z - 1.0),
+          new THREE.Vector3(target.x, target.isBoss ? 2.8 : 1.1, target.z),
+          '#fb7185'
+        );
+        this.spawnLightningBolt(
+          new THREE.Vector3(target.x, 12, target.z),
+          new THREE.Vector3(target.x, 0.5, target.z),
+          '#18181b'
+        );
+        this.spawnRing(target.x, 0.25, target.z, '#f43f5e', 3.6);
+        const bfDmg = target.isBoss ? 240 * power : 185 * power;
+        this.damageEnemy(target, idx, bfDmg, '#fb7185');
+      }
+    }
+    this.emitHud();
+  }
+
+  private spawnLightningBolt(start: THREE.Vector3, end: THREE.Vector3, color: string): void {
+    const pts: THREE.Vector3[] = [];
+    const segs = 7;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const p = new THREE.Vector3().lerpVectors(start, end, t);
+      if (i > 0 && i < segs) {
+        p.x += (Math.random() - 0.5) * 1.6;
+        p.y += (Math.random() - 0.5) * 1.1;
+        p.z += (Math.random() - 0.5) * 1.2;
+      }
+      pts.push(p);
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 });
+    const line = new THREE.Line(geo, mat);
+    this.scene.add(line);
+    this.bolts.push({ line, life: 0.28, maxLife: 0.28 });
+  }
+
+  triggerDomain(): void {
+    if (this.phase !== 'playing' || this.domainCharge < 100 || this.domainTimer > 0) return;
+    this.sound.unlock();
+    this.domainCharge = 0;
+    this.domainTimer = 4.4 + this.mods.purpleAmp * 0.7;
+    this.screenShake = 0.85;
+    this.hitstopTimer = 0.08;
+    this.sound.playDomain();
+    this.domainGroup.visible = true;
+    this.hollowOrbMesh.position.set(this.playerX, 2.0, PLAYER_Z - 3);
+    this.cb.onToast(I18N[this.save.lang].domainToast);
+    this.spawnRing(0, 0.25, PLAYER_Z - 2, '#d946ef', 13);
+    this.emitHud();
+  }
+
+  applyCard(id: CardId): void {
+    this.sound.unlock();
+    this.mods[id] += 1;
+    if (id === 'shadowClone') {
+      this.addHero(1);
+      this.cdMult *= 0.8;
+      this.spawnRing(this.playerX, 0.3, PLAYER_Z, '#38bdf8', 4.5);
+    } else if (id === 'rapidFire') {
+      this.fireRateMult *= 1.3;
+    } else if (id === 'purpleAmp') {
+      this.damageMult *= 1.4;
+    }
+    this.sound.playGate(true);
+    this.sound.setBgmDucked(false);
+    this.phase = 'playing';
+    this.emitHud();
+  }
+
+  private addHero(delta: number): void {
+    const prev = this.squadCount;
+    this.squadCount = Math.max(1, Math.min(MAX_HEROES, this.squadCount + delta));
+    this.maxSquadHp = this.squadCount * HP_PER_HERO;
+    if (this.squadCount > prev) {
+      this.squadHp = Math.min(this.maxSquadHp, this.squadHp + (this.squadCount - prev) * HP_PER_HERO);
+    } else {
+      this.squadHp = Math.min(this.maxSquadHp, this.squadHp + 3);
+      this.damageMult *= 1.15;
+    }
+  }
+
+  private takeSquadDamage(amount: number): void {
+    if (this.invulnTimer > 0) return;
+    this.invulnTimer = this.stage === 1 ? 0.24 : 0.14;
+    this.squadHp = Math.max(0, this.squadHp - amount);
+    this.squadCount = this.squadHp <= 0 ? 0 : Math.min(this.squadCount, Math.ceil(this.squadHp / HP_PER_HERO));
+    this.cb.onDamageFlash();
+  }
+
+  pause(): void {
+    if (this.phase === 'playing') {
+      this.phase = 'paused';
+      this.sound.setBgmDucked(true);
+      this.emitHud();
+    }
+  }
+
+  resume(): void {
+    if (this.phase === 'paused') {
+      this.sound.unlock();
+      this.sound.setBgmDucked(false);
+      this.phase = 'playing';
+      this.emitHud();
+    }
+  }
+
+  quitToMenu(): void {
+    this.clearDynamicEntities();
+    this.phase = 'menu';
+    this.sound.setBgmDucked(false);
+    this.sound.playMenuBgm();
+    this.domainTimer = 0;
+    this.domainGroup.visible = false;
+    this.resetGardenLighting();
+    this.squadCount = Math.min(MAX_HEROES, 1 + this.save.upgrades.squad);
+    this.maxSquadHp = this.squadCount * HP_PER_HERO;
+    this.squadHp = this.maxSquadHp;
+    this.playerX = 0;
+    this.targetPlayerX = 0;
+    this.updateSquadInstances(0);
+    this.emitHud();
+  }
+
+  private clearDynamicEntities(): void {
+    for (const g of this.gates) {
+      g.panelTex.dispose();
+      g.panelMat.dispose();
+      this.scene.remove(g.group);
+    }
+    this.gates = [];
+    for (const e of this.enemies) {
+      if (e.spriteMat) e.spriteMat.dispose();
+      if (e.mesh) this.scene.remove(e.mesh);
+    }
+    this.enemies = [];
+    for (const k of ['blade', 'runner', 'tank', 'bomber'] as const) {
+      this.hordeInsts[k].count = 0;
+    }
+    this.minionShadowInst.count = 0;
+    for (const o of this.enemyOrbs) this.scene.remove(o.mesh);
+    this.enemyOrbs = [];
+    for (const s of this.slashWaves) this.scene.remove(s.mesh);
+    this.slashWaves = [];
+    for (const b of this.bolts) this.scene.remove(b.line);
+    this.bolts = [];
+    for (const b of this.barrels) this.scene.remove(b.group);
+    this.barrels = [];
+    for (const bl of this.bullets) this.scene.remove(bl.mesh);
+    this.bullets = [];
+    for (const p of this.particles) this.scene.remove(p.mesh);
+    this.particles = [];
+    for (const r of this.rings) this.scene.remove(r.mesh);
+    this.rings = [];
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
+  }
+
+  dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
+    this.renderer.dispose();
+  }
+
+  private onResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h);
+    this.updateCameraProjection(w, h);
+  };
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    this.keys.add(e.code);
+    if (this.phase === 'playing') {
+      if (e.code === 'Digit1' || e.code === 'KeyQ') this.useSkill('dash');
+      if (e.code === 'Digit2' || e.code === 'KeyW') this.useSkill('slash');
+      if (e.code === 'Digit3' || e.code === 'KeyE') this.useSkill('blackflash');
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.triggerDomain();
+      }
+      if (e.code === 'Escape' || e.code === 'KeyP') this.pause();
+    } else if (this.phase === 'paused' && (e.code === 'Escape' || e.code === 'KeyP')) {
+      this.resume();
+    }
+  };
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  private onPointerDown = (e: PointerEvent): void => {
+    if (this.phase !== 'playing') return;
+    this.sound.unlock();
+    this.dragging = true;
+    this.dragStartX = e.clientX;
+    this.dragStartPlayerX = this.targetPlayerX;
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    if (!this.dragging || this.phase !== 'playing') return;
+    const dx = e.clientX - this.dragStartX;
+    const effectiveWidth = Math.min(window.innerWidth, 460);
+    const sens = (ROAD_HALF_WIDTH * 2.35) / Math.max(240, effectiveWidth);
+    this.targetPlayerX = THREE.MathUtils.clamp(
+      this.dragStartPlayerX + dx * sens,
+      -ROAD_HALF_WIDTH + 0.9,
+      ROAD_HALF_WIDTH - 0.9
+    );
+  };
+
+  private onPointerUp = (): void => {
+    this.dragging = false;
+  };
+
+  private loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const rawDt = (now - this.lastFrame) / 1000;
+    this.lastFrame = now;
+    const dt = Math.min(rawDt, 0.05);
+    this.animTime += dt;
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= dt;
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
+
+    if (this.phase === 'playing') {
+      this.stepSimulation(dt);
+    } else {
+      this.animateGarden(dt * 0.32);
+      this.updateSquadInstances(this.animTime);
+    }
+
+    this.updateCamera(dt);
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private stepSimulation(dt: number): void {
+    const lang: Lang = this.save.lang;
+    this.elapsed += dt;
+    if (this.castPulse > 0) this.castPulse = Math.max(0, this.castPulse - dt * 6);
+    if (this.dashLunge > 0) this.dashLunge = Math.max(0, this.dashLunge - dt * 5);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.katanaSpinActive > 0) this.katanaSpinActive = Math.max(0, this.katanaSpinActive - dt);
+    this.katanaSpinAngle += dt * (this.katanaSpinActive > 0 ? 22 : 10);
+
+    // Tick active skill cooldowns
+    for (const k of ['dash', 'slash', 'blackflash'] as SkillId[]) {
+      if (this.skillCooldowns[k] > 0) {
+        this.skillCooldowns[k] = Math.max(0, this.skillCooldowns[k] - dt);
+      }
+    }
+
+    let moveDir = 0;
+    if (this.keys.has('ArrowLeft') || this.keys.has('KeyA')) moveDir -= 1;
+    if (this.keys.has('ArrowRight') || this.keys.has('KeyD')) moveDir += 1;
+    if (moveDir !== 0) {
+      this.targetPlayerX = THREE.MathUtils.clamp(
+        this.targetPlayerX + moveDir * 12 * dt,
+        -ROAD_HALF_WIDTH + 0.9,
+        ROAD_HALF_WIDTH - 0.9
+      );
+    }
+    this.prevPlayerX = this.playerX;
+    this.playerX = THREE.MathUtils.lerp(this.playerX, this.targetPlayerX, Math.min(1, dt * 16));
+
+    const speedMult = (this.bossAlive ? 0.15 : this.domainTimer > 0 ? 1.15 : 1) * this.levelCfg.speedMult;
+    this.animateGarden(dt * speedMult);
+
+    const progress = Math.min(1, this.elapsed / STAGE_DURATION);
+    // 2 roguelite card checkpoints per level (at 33% and 68%) for deeper mid-run builds!
+    if (this.checkpointCount === 0 && progress >= 0.33) {
+      this.checkpointCount = 1;
+      this.openCardSelection();
+      return;
+    }
+    if (this.checkpointCount === 1 && progress >= 0.68) {
+      this.checkpointCount = 2;
+      this.openCardSelection();
+      return;
+    }
+
+    if (this.domainTimer > 0) {
+      this.domainTimer -= dt;
+      this.domainGroup.visible = true;
+      this.domainRingMesh.rotation.z += dt * 1.8;
+      this.domainDomeMesh.rotation.y += dt * 0.45;
+      this.domainBeamMesh.position.x = this.playerX;
+      this.hollowOrbMesh.position.x = this.playerX;
+      this.hollowOrbMesh.position.z -= dt * 13;
+      if (this.hollowOrbMesh.position.z < -48) this.hollowOrbMesh.position.z = PLAYER_Z - 3;
+      this.hollowOrbMesh.scale.setScalar(1 + Math.sin(this.animTime * 16) * 0.15);
+
+      this.fog.color.set('#3b1764');
+      this.ambientLight.color.set('#e9d5ff');
+      this.ambientLight.intensity = 1.25;
+
+      for (let i = this.enemies.length - 1; i >= 0; i--) {
+        const en = this.enemies[i];
+        if (Math.abs(en.x - this.playerX) < 3.8 || en.isBoss) {
+          this.damageEnemy(en, i, (85 + this.stage * 18) * dt * (1 + this.mods.purpleAmp * 0.35), '#f0abfc');
+        }
+      }
+
+      if (this.domainTimer <= 0) {
+        this.domainTimer = 0;
+        this.domainGroup.visible = false;
+        this.resetGardenLighting();
+      }
+    }
+
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
+
+    // Relentless MASSIVE horde waves scaled by level speed & horde multiplier!
+    if (!this.bossSpawned) {
+      this.spawnWaveTimer -= dt;
+      if (this.spawnWaveTimer <= 0 && this.enemies.length < MAX_HORDE_MINIONS - 45) {
+        const hordeSize = Math.min(88, Math.round((18 + progress * 44) * this.levelCfg.hordeMult));
+        this.spawnHordeWave(-54, hordeSize);
+        this.spawnWaveTimer = Math.max(1.15, (2.2 - progress * 0.65) / this.levelCfg.speedMult);
+      }
+
+      this.gateSpawnTimer -= dt;
+      if (this.gateSpawnTimer <= 0) {
+        this.spawnGatePair(-58, false);
+        this.gateSpawnTimer = Math.max(3.6, 5.0 / this.levelCfg.speedMult);
+      }
+
+      this.barrelSpawnTimer -= dt;
+      if (this.barrelSpawnTimer <= 0) {
+        this.spawnBarrel(-52);
+        this.barrelSpawnTimer = Math.max(5.5, 8.2 / this.levelCfg.speedMult);
+      }
+
+      if (progress >= 1) {
+        this.bossSpawned = true;
+        this.bossAlive = true;
+        this.spawnBoss();
+        this.spawnHordeWave(-48, Math.min(60, Math.round(30 * this.levelCfg.hordeMult)));
+        this.cb.onToast(`${this.levelCfg.bossName[lang]} · ${I18N[lang].bossToast}`);
+      }
+    }
+
+    // Auto-fire: 1 projectile per heroine in your 1-5 squad, cleanly aligned with each girl!
+    const domainFireBoost = this.domainTimer > 0 ? 2.1 : 1;
+    const baseRate = (this.weaponTier === 0 ? 5.2 : this.weaponTier === 1 ? 6.0 : 4.4) * this.fireRateMult * domainFireBoost;
+    this.fireTimer -= dt;
+    if (this.fireTimer <= 0 && this.squadCount > 0) {
+      this.fireTimer = 1 / baseRate;
+      this.fireVolley(this.squadCount);
+    }
+
+    this.updateBullets(dt);
+    this.updateSlashWaves(dt);
+    this.updateEnemyOrbs(dt);
+    this.updateBolts(dt);
+    this.updateGates(dt, speedMult);
+    this.updateBarrels(dt, speedMult);
+    this.updateEnemies(dt);
+    this.updateParticles(dt);
+    this.updateRings(dt);
+    this.updateSquadInstances(this.animTime);
+
+    if (this.squadCount <= 0) {
+      this.squadCount = 0;
+      this.finishRun(false);
+      return;
+    }
+
+    this.hudEmitTimer -= dt;
+    if (this.hudEmitTimer <= 0) {
+      this.hudEmitTimer = 0.06;
+      this.emitHud();
+    }
+  }
+
+  private animateGarden(dt: number): void {
+    this.roadTex.offset.y -= dt * 0.9;
+
+    for (const item of this.toriiGroup) {
+      item.group.position.z += RUN_SCROLL_SPEED * dt;
+      if (item.group.position.z > 22) item.group.position.z -= 130;
+      item.lanterns.forEach((l, idx) => {
+        l.rotation.z = Math.sin(this.animTime * 2.6 + item.phase + idx) * 0.16;
+        l.rotation.x = Math.cos(this.animTime * 2.1 + item.phase) * 0.08;
+      });
+    }
+
+    for (const prop of this.gardenProps) {
+      prop.group.position.z += RUN_SCROLL_SPEED * dt;
+      if (prop.group.position.z > 24) prop.group.position.z -= 126;
+      prop.group.rotation.z = Math.sin(this.animTime * 2.2 + prop.swayPhase) * prop.swayAmp;
+      prop.group.rotation.x = Math.cos(this.animTime * 1.7 + prop.swayPhase) * prop.swayAmp * 0.6;
+    }
+
+    for (const p of this.petals) {
+      p.mesh.position.x += (p.vx + Math.sin(this.animTime * 2.5 + p.phase) * 1.2) * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.rotation.x += p.spinX * dt;
+      p.mesh.rotation.y += p.spinY * dt;
+      const rising = p.vy > 0;
+      if (
+        (!rising && p.mesh.position.y < 0.2) ||
+        (rising && p.mesh.position.y > 15) ||
+        p.mesh.position.z > 22 ||
+        p.mesh.position.x < -14
+      ) {
+        p.mesh.position.set(
+          12 - Math.random() * 22,
+          rising ? 0.3 + Math.random() * 2 : 10 + Math.random() * 6,
+          -40 + Math.random() * 55
+        );
+      }
+    }
+  }
+
+  private getMemberHeroId(slotIdx: number): HeroId {
+    const order: HeroId[] =
+      this.save.selectedHero === 'mage'
+        ? ['mage', 'katana', 'ninja']
+        : this.save.selectedHero === 'ninja'
+          ? ['ninja', 'katana', 'mage']
+          : ['katana', 'mage', 'ninja'];
+    return order[slotIdx % order.length];
+  }
+
+  private heroIdToInstIdx(id: HeroId): number {
+    return id === 'katana' ? 0 : id === 'mage' ? 1 : 2;
+  }
+
+  private fireVolley(volley: number): void {
+    this.sound.playShot(this.weaponTier);
+    this.castPulse = Math.max(this.castPulse, 0.7);
+    const tierMult = this.weaponTier === 0 ? 1.0 : this.weaponTier === 1 ? 1.45 : 2.1;
+
+    for (let i = 0; i < volley; i++) {
+      const heroId = this.getMemberHeroId(i);
+      const heroDef = HERO_DEFS.find((h) => h.id === heroId) ?? HERO_DEFS[0];
+      const heroLv = this.save.heroLevels[heroId] ?? 1;
+      const heroDmg = heroDef.baseAtk * (1 + (heroLv - 1) * 0.18) * this.damageMult * tierMult;
+
+      const { ox, oz } = this.getSquadOffset(i, volley);
+      const bx = THREE.MathUtils.clamp(this.playerX + ox, -ROAD_HALF_WIDTH + 0.5, ROAD_HALF_WIDTH - 0.5);
+      const bz = PLAYER_Z + oz - 1.2;
+
+      if (heroId === 'katana') {
+        // TRUE MELEE 360° WHIRLWIND SPIN (fair radius & no infinite knockback; witch fireballs must be dodged or parried with Skill 1!)
+        const meleeRadius = 3.7 + this.weaponTier * 0.55;
+        let hitSomething = false;
+
+        // Slash all enemies in 360° melee spin radius
+        for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+          const en = this.enemies[ei];
+          const dist = Math.hypot(en.x - bx, en.z - (PLAYER_Z + oz));
+          if (dist < meleeRadius + en.radius) {
+            hitSomething = true;
+            if (!en.isBoss) en.z -= 0.25;
+            this.damageEnemy(en, ei, heroDmg, '#38bdf8');
+          }
+        }
+
+        // Hit barrels & flip gates in close slash reach
+        for (let bi = this.barrels.length - 1; bi >= 0; bi--) {
+          const br = this.barrels[bi];
+          if (Math.hypot(br.x - bx, br.z - (PLAYER_Z + oz)) < meleeRadius + 1.1) {
+            hitSomething = true;
+            br.hp -= heroDmg * 1.25;
+            br.hitFlash = 0.1;
+            if (br.hp <= 0) this.explodeBarrel(br, bi);
+            else updateLabelSprite(br.hpSprite, `${Math.ceil(br.hp)}`, '#fff', 'rgba(15,23,42,0.82)');
+          }
+        }
+        for (const g of this.gates) {
+          if (!g.used && Math.abs(g.z - (PLAYER_Z + oz)) < meleeRadius + 0.6 && Math.abs(g.x - bx) < g.width * 0.6) {
+            hitSomething = true;
+            this.hitGate(g, heroDmg);
+          }
+        }
+
+        if (hitSomething) {
+          this.katanaSpinActive = 0.42;
+          this.spawnRing(bx, 0.35, PLAYER_Z + oz, '#38bdf8', meleeRadius * 0.95);
+        } else {
+          // Light spin flourish even while advancing so her melee stance looks alive!
+          this.katanaSpinActive = Math.max(this.katanaSpinActive, 0.18);
+        }
+      } else if (heroId === 'mage') {
+        // LONG-RANGE HOMING GOLDEN TALISMAN ORB with AoE explosion!
+        const mesh = new THREE.Mesh(this.mageOrbGeo, this.heroBulletMats.mage);
+        mesh.position.set(bx, 1.2, bz);
+        this.scene.add(mesh);
+        this.bullets.push({
+          style: 'mage',
+          x: bx,
+          y: 1.2,
+          z: bz,
+          vx: 0,
+          vz: -38,
+          damage: heroDmg,
+          radius: 0.72,
+          tier: this.weaponTier,
+          bouncesLeft: this.mods.ricochet,
+          pierceLeft: 0,
+          splashRadius: 2.8 + this.weaponTier * 0.5,
+          homing: true,
+          life: 1.9,
+          mesh,
+        });
+      } else {
+        // KUNOICHI 3-BLADE FAN SPREAD VOLLEY!
+        const fanAngles = [-0.24, 0, 0.24];
+        for (const ang of fanAngles) {
+          const mesh = new THREE.Mesh(this.ninjaFanGeo, this.heroBulletMats.ninja);
+          mesh.position.set(bx, 1.12, bz);
+          mesh.rotation.y = -ang;
+          this.scene.add(mesh);
+          this.bullets.push({
+            style: 'ninja',
+            x: bx,
+            y: 1.12,
+            z: bz,
+            vx: Math.sin(ang) * 46,
+            vz: -Math.cos(ang) * 46,
+            damage: heroDmg,
+            radius: 0.55,
+            tier: this.weaponTier,
+            bouncesLeft: this.mods.ricochet,
+            pierceLeft: 0,
+            splashRadius: 0,
+            homing: false,
+            life: 1.35,
+            mesh,
+          });
+        }
+      }
+    }
+  }
+
+  private updateSlashWaves(dt: number): void {
+    for (let i = this.slashWaves.length - 1; i >= 0; i--) {
+      const s = this.slashWaves[i];
+      s.life -= dt;
+      s.x += s.vx * dt;
+      s.z += s.vz * dt;
+      s.mesh.position.set(s.x, 1.0, s.z);
+      s.mesh.scale.setScalar(1 + (1.4 - s.life) * 0.65);
+
+      for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+        const en = this.enemies[ei];
+        if (Math.hypot(en.x - s.x, en.z - s.z) < s.radius + en.radius) {
+          this.damageEnemy(en, ei, s.damage * dt * 8, '#fb7185');
+        }
+      }
+
+      if (s.life <= 0 || s.z < -62) {
+        (s.mesh.material as THREE.MeshBasicMaterial).dispose();
+        this.scene.remove(s.mesh);
+        this.slashWaves.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnEnemyOrb(x: number, z: number, vx: number, vz: number): void {
+    const mat = new THREE.MeshBasicMaterial({ color: '#e11d48' });
+    const mesh = new THREE.Mesh(this.enemyOrbGeo, mat);
+    mesh.position.set(x, 1.2, z);
+    this.scene.add(mesh);
+    this.enemyOrbs.push({ x, z, vx, vz, life: 4.5, parried: false, mesh });
+  }
+
+  private updateEnemyOrbs(dt: number): void {
+    for (let i = this.enemyOrbs.length - 1; i >= 0; i--) {
+      const orb = this.enemyOrbs[i];
+      orb.life -= dt;
+      orb.x += orb.vx * dt;
+      orb.z += orb.vz * dt;
+      orb.mesh.position.set(orb.x, 1.2 + Math.sin(this.animTime * 12 + i) * 0.15, orb.z);
+      orb.mesh.scale.setScalar(1 + Math.sin(this.animTime * 18) * 0.15);
+
+      let dead = orb.life <= 0 || orb.z > 20 || orb.z < -62;
+
+      if (!dead && orb.parried) {
+        // Parried orb blasts enemies!
+        for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+          const en = this.enemies[ei];
+          if (Math.hypot(en.x - orb.x, en.z - orb.z) < 1.6 + en.radius) {
+            this.spawnRing(orb.x, 0.3, orb.z, '#38bdf8', 4.5);
+            this.damageEnemy(en, ei, 140 * this.damageMult, '#38bdf8');
+            dead = true;
+            break;
+          }
+        }
+      } else if (!dead && Math.abs(orb.z - PLAYER_Z) < 1.2 && Math.abs(orb.x - this.playerX) < 2.2) {
+        const loss = Math.max(1, Math.round(2 * this.levelCfg.dmgMult * (1 - this.mods.magnetShield * 0.35)));
+        this.screenShake = Math.max(this.screenShake, 0.45);
+        this.takeSquadDamage(loss);
+        this.spawnSparks(orb.x, 1.2, orb.z, '#fb7185', 10);
+        dead = true;
+      }
+
+      if (dead) {
+        (orb.mesh.material as THREE.MeshBasicMaterial).dispose();
+        this.scene.remove(orb.mesh);
+        this.enemyOrbs.splice(i, 1);
+      }
+    }
+  }
+
+  private updateBolts(dt: number): void {
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      const b = this.bolts[i];
+      b.life -= dt;
+      (b.line.material as THREE.LineBasicMaterial).opacity = Math.max(0, b.life / b.maxLife);
+      if (b.life <= 0) {
+        b.line.geometry.dispose();
+        (b.line.material as THREE.LineBasicMaterial).dispose();
+        this.scene.remove(b.line);
+        this.bolts.splice(i, 1);
+      }
+    }
+  }
+
+  private updateBullets(dt: number): void {
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const bl = this.bullets[i];
+      bl.life -= dt;
+
+      // Miko Mage homing guidance toward nearest enemy
+      if (bl.homing && this.enemies.length > 0) {
+        let nearest: EnemyEntity | null = null;
+        let bestD = 18 * 18;
+        for (const en of this.enemies) {
+          if (en.z > bl.z) continue;
+          const d = (en.x - bl.x) ** 2 + (en.z - bl.z) ** 2;
+          if (d < bestD) {
+            bestD = d;
+            nearest = en;
+          }
+        }
+        if (nearest) {
+          const desiredVx = THREE.MathUtils.clamp((nearest.x - bl.x) * 4.5, -14, 14);
+          bl.vx = THREE.MathUtils.lerp(bl.vx, desiredVx, Math.min(1, dt * 8));
+        }
+      }
+
+      bl.x += bl.vx * dt;
+      bl.z += bl.vz * dt;
+      bl.mesh.position.set(bl.x, bl.y, bl.z);
+      if (bl.style === 'ninja') bl.mesh.rotation.y += dt * 18;
+      else if (bl.style === 'mage') bl.mesh.scale.setScalar(1 + Math.sin(this.animTime * 16) * 0.12);
+
+      let consumed = bl.life <= 0 || bl.z < -68;
+
+      if (!consumed) {
+        for (const g of this.gates) {
+          if (!g.used && Math.abs(bl.z - g.z) < 0.95 && Math.abs(bl.x - g.x) < g.width * 0.48) {
+            this.hitGate(g, bl.damage);
+            consumed = true;
+            break;
+          }
+        }
+      }
+
+      if (!consumed) {
+        for (let bi = this.barrels.length - 1; bi >= 0; bi--) {
+          const br = this.barrels[bi];
+          if (Math.abs(bl.z - br.z) < 1.15 && Math.abs(bl.x - br.x) < 1.2) {
+            br.hp -= bl.damage;
+            br.hitFlash = 0.1;
+            this.spawnSparks(br.x, 1.1, br.z, br.kind === 'ice' ? '#38bdf8' : br.kind === 'relic' ? '#fbbf24' : '#d946ef', 2);
+            if (br.hp <= 0) {
+              this.explodeBarrel(br, bi);
+            } else {
+              updateLabelSprite(br.hpSprite, `${Math.ceil(br.hp)}`, '#fff', 'rgba(15,23,42,0.82)');
+            }
+            consumed = true;
+            break;
+          }
+        }
+      }
+
+      if (!consumed) {
+        for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+          const en = this.enemies[ei];
+          const dx = bl.x - en.x;
+          const dz = bl.z - en.z;
+          const rr = bl.radius + en.radius;
+          if (dx * dx + dz * dz < rr * rr) {
+            this.shotCounter++;
+            const sparkCol = bl.style === 'katana' ? '#38bdf8' : bl.style === 'mage' ? '#fde047' : '#e879f9';
+            this.damageEnemy(en, ei, bl.damage, sparkCol);
+
+            // Miko Mage AoE splash explosion!
+            if (bl.splashRadius > 0) {
+              this.spawnRing(bl.x, 0.22, bl.z, '#fbbf24', bl.splashRadius);
+              for (let j = this.enemies.length - 1; j >= 0; j--) {
+                const other = this.enemies[j];
+                if (other !== en && Math.hypot(other.x - bl.x, other.z - bl.z) < bl.splashRadius) {
+                  this.damageEnemy(other, j, bl.damage * 0.55, '#fde047');
+                }
+              }
+            }
+
+            if (this.mods.lightning > 0 && this.shotCounter % 6 === 0) {
+              let chained = 0;
+              for (let j = this.enemies.length - 1; j >= 0 && chained < 3; j--) {
+                const other = this.enemies[j];
+                if (other !== en && Math.hypot(other.x - bl.x, other.z - bl.z) < 8.5) {
+                  this.spawnLightningBolt(
+                    new THREE.Vector3(bl.x, 1.0, bl.z),
+                    new THREE.Vector3(other.x, 1.0, other.z),
+                    '#fde047'
+                  );
+                  this.damageEnemy(other, j, bl.damage * (0.7 + this.mods.lightning * 0.25), '#fde047');
+                  chained++;
+                }
+              }
+            }
+
+            // Katana piercing cleaves straight through multiple enemies!
+            if (bl.pierceLeft > 0) {
+              bl.pierceLeft--;
+              bl.z -= 1.2;
+              consumed = false;
+            } else if (bl.bouncesLeft > 0) {
+              bl.bouncesLeft--;
+              const next = this.findNearestEnemy(bl.x, bl.z, en);
+              if (next) {
+                const ang = Math.atan2(next.x - bl.x, next.z - bl.z);
+                bl.vx = Math.sin(ang) * 32;
+                bl.vz = Math.cos(ang) * 32;
+                consumed = false;
+              } else {
+                consumed = true;
+              }
+            } else {
+              consumed = true;
+            }
+            break;
+          }
+        }
+      }
+
+      if (consumed) {
+        this.scene.remove(bl.mesh);
+        this.bullets.splice(i, 1);
+      }
+    }
+  }
+
+  private findNearestEnemy(x: number, z: number, exclude: EnemyEntity): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestD = 12 * 12;
+    for (const en of this.enemies) {
+      if (en === exclude) continue;
+      const d = (en.x - x) ** 2 + (en.z - z) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = en;
+      }
+    }
+    return best;
+  }
+
+  private spawnGatePair(z: number, opening: boolean): void {
+    const pairId = this.nextId++;
+    const lang = this.save.lang;
+    const roadHalf = ROAD_HALF_WIDTH - 0.3;
+    const gateW = roadHalf - 0.25;
+    const progress = Math.min(1, this.elapsed / STAGE_DURATION);
+
+    const specs: Array<{ kind: GateKind; value: number }> = opening
+      ? [
+          { kind: 'hero', value: 1 },
+          { kind: 'dmg', value: 25 },
+        ]
+      : this.rollGatePair();
+
+    specs.forEach((spec, idx) => {
+      const x = idx === 0 ? -roadHalf * 0.52 : roadHalf * 0.52;
+      const group = new THREE.Group();
+      const { label, sub, positive, special } = this.formatGate(spec.kind, spec.value, lang);
+      const tex = createGateTexture(label, sub, positive, special);
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide });
+      const panel = new THREE.Mesh(new THREE.PlaneGeometry(gateW, 2.75), mat);
+      panel.position.y = 1.55;
+
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: '#fff7ed',
+        emissive: positive ? '#38bdf8' : '#f43f5e',
+        emissiveIntensity: 0.3,
+      });
+      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.1, 0.22), frameMat);
+      leftPost.position.set(-gateW * 0.5, 1.55, 0);
+      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.1, 0.22), frameMat);
+      rightPost.position.set(gateW * 0.5, 1.55, 0);
+
+      group.add(panel, leftPost, rightPost);
+      group.position.set(x, 0, z);
+      this.scene.add(group);
+
+      this.gates.push({
+        id: this.nextId++,
+        x,
+        z,
+        width: gateW,
+        kind: spec.kind,
+        value: spec.value,
+        maxValueHint: spec.kind === 'dmg' || spec.kind === 'rate' ? 50 : 40,
+        hitAccum: 0,
+        stepCost: Math.round(28 + progress * 24 + (this.stage - 1) * 10),
+        group,
+        panelTex: tex,
+        panelMat: mat,
+        used: false,
+        hitFlash: 0,
+        pairId,
+      });
+    });
+  }
+
+  private rollGatePair(): Array<{ kind: GateKind; value: number }> {
+    const r = Math.random();
+    if (this.squadCount < MAX_HEROES && r < 0.75) {
+      const buffPool: Array<{ kind: GateKind; value: number }> = [
+        { kind: 'rate', value: 25 },
+        { kind: 'dmg', value: 30 },
+        { kind: 'cd', value: 20 },
+        { kind: 'weapon', value: 1 },
+      ];
+      const buff = buffPool[Math.floor(Math.random() * buffPool.length)];
+      return Math.random() < 0.5
+        ? [{ kind: 'hero', value: 1 }, buff]
+        : [buff, { kind: 'hero', value: 1 }];
+    }
+    if (r < 0.58) {
+      return [
+        { kind: 'dmg', value: -15 },
+        { kind: 'cd', value: 20 },
+      ];
+    }
+    if (r < 0.78) {
+      return [
+        { kind: 'rate', value: -15 },
+        { kind: 'domain', value: 35 },
+      ];
+    }
+    return [
+      { kind: 'weapon', value: 1 },
+      { kind: 'dmg', value: 30 },
+    ];
+  }
+
+  private formatGate(kind: GateKind, value: number, lang: Lang): {
+    label: string;
+    sub: string;
+    positive: boolean;
+    special: 'none' | 'rate' | 'dmg' | 'weapon';
+  } {
+    const t = I18N[lang];
+    if (kind === 'hero') return { label: `+${value}`, sub: t.heroPrefix, positive: true, special: 'none' };
+    if (kind === 'rate') return { label: `${value >= 0 ? '+' : ''}${value}%`, sub: t.ratePrefix, positive: value >= 0, special: 'rate' };
+    if (kind === 'dmg') return { label: `${value >= 0 ? '+' : ''}${value}%`, sub: t.dmgPrefix, positive: value >= 0, special: 'dmg' };
+    if (kind === 'cd') return { label: `-${value}%`, sub: t.cdPrefix, positive: true, special: 'rate' };
+    if (kind === 'domain') return { label: `+${value}%`, sub: t.domainPrefix, positive: true, special: 'rate' };
+    return { label: '⬆', sub: lang === 'zh' ? '术式进化' : 'SKILL UP', positive: true, special: 'weapon' };
+  }
+
+  private hitGate(g: GateEntity, dmg: number): void {
+    if ((g.kind !== 'dmg' && g.kind !== 'rate') || g.value >= g.maxValueHint) return;
+    g.hitAccum += dmg;
+    g.hitFlash = 0.08;
+    if (g.hitAccum < g.stepCost) return;
+
+    const steps = Math.floor(g.hitAccum / g.stepCost);
+    g.hitAccum -= steps * g.stepCost;
+    const prevPositive = g.value >= 0;
+    g.value = Math.min(g.maxValueHint, g.value + steps * 5);
+    const nowPositive = g.value >= 0;
+    const info = this.formatGate(g.kind, g.value, this.save.lang);
+    updateGateTexture(g.panelTex, info.label, info.sub, info.positive, info.special);
+    if (!prevPositive && nowPositive) {
+      this.sound.playGate(true);
+      this.spawnSparks(g.x, 1.5, g.z, '#38bdf8', 8);
+    }
+  }
+
+  private updateGates(dt: number, speedMult: number): void {
+    for (let i = this.gates.length - 1; i >= 0; i--) {
+      const g = this.gates[i];
+      g.z += RUN_SCROLL_SPEED * speedMult * dt;
+      g.group.position.z = g.z;
+      if (g.hitFlash > 0) {
+        g.hitFlash -= dt;
+        const s = 1 + g.hitFlash * 0.9;
+        g.group.scale.set(s, s, 1);
+      } else {
+        g.group.scale.set(1, 1, 1);
+      }
+
+      if (!g.used && g.z >= PLAYER_Z - 0.7 && g.z <= PLAYER_Z + 1.0) {
+        if (Math.abs(this.playerX - g.x) <= g.width * 0.56) {
+          this.applyGate(g);
+          for (const other of this.gates) {
+            if (other.pairId === g.pairId) other.used = true;
+          }
+        }
+      }
+
+      if (g.used || g.z > 24) {
+        g.panelTex.dispose();
+        g.panelMat.dispose();
+        this.scene.remove(g.group);
+        this.gates.splice(i, 1);
+      }
+    }
+  }
+
+  private applyGate(g: GateEntity): void {
+    const lang = this.save.lang;
+    let positive = g.value >= 0;
+    if (g.kind === 'hero') {
+      this.addHero(g.value);
+    } else if (g.kind === 'rate') {
+      this.fireRateMult = Math.max(0.55, this.fireRateMult * (1 + g.value / 100));
+    } else if (g.kind === 'dmg') {
+      this.damageMult = Math.max(0.6, this.damageMult * (1 + g.value / 100));
+    } else if (g.kind === 'cd') {
+      this.cdMult = Math.max(0.45, this.cdMult * (1 - g.value / 100));
+    } else if (g.kind === 'domain') {
+      this.domainCharge = Math.min(100, this.domainCharge + g.value);
+    } else if (g.kind === 'weapon') {
+      positive = true;
+      this.upgradeWeapon();
+    }
+    this.sound.playGate(positive);
+    this.spawnRing(this.playerX, 0.28, PLAYER_Z, positive ? '#38bdf8' : '#fb7185', 3.8);
+    if (g.kind === 'weapon') this.cb.onToast(I18N[lang].weaponToast);
+  }
+
+  private upgradeWeapon(): void {
+    if (this.weaponTier < 2) {
+      this.weaponTier = (this.weaponTier + 1) as WeaponTier;
+    } else {
+      this.damageMult *= 1.2;
+    }
+    this.emitHud();
+  }
+
+  private spawnBarrel(z: number): void {
+    const kinds: BarrelKind[] = ['ice', 'void', 'relic'];
+    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    const x = (Math.random() - 0.5) * (ROAD_HALF_WIDTH * 1.35);
+    const group = new THREE.Group();
+
+    const tint = kind === 'ice' ? '#bae6fd' : kind === 'relic' ? '#ffffff' : '#f0abfc';
+    const auraCol = kind === 'ice' ? '#38bdf8' : kind === 'relic' ? '#fbbf24' : '#d946ef';
+
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.relicTex,
+        color: tint,
+        transparent: true,
+        alphaTest: 0.2,
+      })
+    );
+    sprite.scale.set(2.2, 2.0, 1);
+    sprite.position.y = 1.1;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1.18, 24),
+      new THREE.MeshBasicMaterial({
+        color: auraCol,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+
+    const hp = Math.round((kind === 'relic' ? 110 : 80) * (1 + (this.stage - 1) * 0.35));
+    const hpSprite = createLabelSprite(`${hp}`, '#fff', 'rgba(15,23,42,0.82)');
+    hpSprite.scale.set(1.85, 0.7, 1);
+    hpSprite.position.set(0, 2.45, 0);
+
+    group.add(sprite, ring, hpSprite);
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+
+    this.barrels.push({ x, z, hp, maxHp: hp, kind, group, hpSprite, hitFlash: 0 });
+  }
+
+  private updateBarrels(dt: number, speedMult: number): void {
+    for (let i = this.barrels.length - 1; i >= 0; i--) {
+      const br = this.barrels[i];
+      br.z += RUN_SCROLL_SPEED * speedMult * 0.9 * dt;
+      br.group.position.z = br.z;
+      const bounce = Math.sin(this.animTime * 4.5 + i);
+      br.group.children[0].position.y = 1.1 + bounce * 0.14;
+      br.group.children[1].rotation.z += dt * 1.5;
+      if (br.hitFlash > 0) {
+        br.hitFlash -= dt;
+        br.group.scale.set(1 + br.hitFlash * 1.8, 1 - br.hitFlash * 1.0, 1);
+      } else {
+        br.group.scale.set(1 + bounce * 0.04, 1 - bounce * 0.04, 1);
+      }
+      if (br.z > 22) {
+        this.scene.remove(br.group);
+        this.barrels.splice(i, 1);
+      }
+    }
+  }
+
+  private explodeBarrel(br: BarrelEntity, idx: number): void {
+    this.sound.playExplosion(br.kind);
+    this.screenShake = Math.max(this.screenShake, 0.45);
+    const col = br.kind === 'ice' ? '#38bdf8' : br.kind === 'relic' ? '#fbbf24' : '#d946ef';
+    this.spawnRing(br.x, 0.25, br.z, col, br.kind === 'void' ? 8.5 : 7.0);
+    this.spawnSparks(br.x, 1.0, br.z, col, 16);
+
+    if (br.kind === 'ice') {
+      this.cb.onToast(I18N[this.save.lang].iceToast);
+      for (const en of this.enemies) {
+        if (Math.hypot(en.x - br.x, en.z - br.z) < 15) {
+          en.freezeTimer = 4.2;
+        }
+      }
+    } else if (br.kind === 'void') {
+      this.cb.onToast(I18N[this.save.lang].voidToast);
+      for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
+        const en = this.enemies[ei];
+        if (Math.hypot(en.x - br.x, en.z - br.z) < 11) {
+          this.damageEnemy(en, ei, 125 + this.stage * 35, '#e879f9');
+        }
+      }
+    } else {
+      this.upgradeWeapon();
+      this.cb.onToast(I18N[this.save.lang].weaponToast);
+    }
+
+    this.scene.remove(br.group);
+    this.barrels.splice(idx, 1);
+  }
+
+  private spawnHordeWave(zBase: number, count: number): void {
+    const progress = Math.min(1, this.elapsed / STAGE_DURATION);
+    const stageScale = this.levelCfg.hpMult;
+    const spdScale = this.levelCfg.speedMult;
+    const cols = Math.min(11, Math.max(5, Math.ceil(Math.sqrt(count * 2.0))));
+    const laneCenter = (Math.random() - 0.5) * 1.4;
+    const eliteSlots = this.stage === 1 ? (progress > 0.25 ? 1 : 0) : Math.min(4, 1 + Math.floor(this.stage / 3));
+
+    for (let i = 0; i < count; i++) {
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const x = THREE.MathUtils.clamp(
+        laneCenter + (col - (cols - 1) / 2) * 0.88 + (Math.random() - 0.5) * 0.32,
+        -ROAD_HALF_WIDTH + 0.65,
+        ROAD_HALF_WIDTH - 0.65
+      );
+      const z = zBase - row * 1.05 - Math.random() * 0.35;
+
+      if (i < eliteSlots && (progress > 0.14 || this.stage >= 2) && Math.random() < 0.65) {
+        this.spawnSpecialEnemy(x, z, true, false);
+        continue;
+      }
+
+      // Mix 4 distinct horde roles: Blade (core), Fast Zigzag Runner, Heavy Shield Tank, Chain Bomber!
+      const roll = Math.random();
+      let kind: 'blade' | 'runner' | 'tank' | 'bomber' = 'blade';
+      if (row === 0 && roll < 0.24) {
+        kind = 'tank'; // Shield tanks march in front!
+      } else if (roll < 0.44) {
+        kind = 'runner'; // Fast zigzag fox-ninjas!
+      } else if (roll < 0.58 && (progress > 0.12 || this.stage >= 2)) {
+        kind = 'bomber'; // Explosive lantern alchemists!
+      }
+
+      const baseHp = (this.stage === 1 ? 11 + progress * 12 : 13 + progress * 16) * stageScale;
+      const hpFactor = kind === 'runner' ? 0.55 : kind === 'tank' ? 2.2 : kind === 'bomber' ? 1.05 : 1.0;
+      const spdFactor = kind === 'runner' ? 1.4 : kind === 'tank' ? 0.72 : kind === 'bomber' ? 1.12 : 1.0;
+      const maxHp = Math.max(6, Math.round(baseHp * hpFactor));
+
+      this.enemies.push({
+        kind,
+        x,
+        z,
+        speed: (10.4 + Math.random() * 1.8 + progress * 2.0) * spdScale * spdFactor,
+        hp: maxHp,
+        maxHp,
+        radius: kind === 'tank' ? 0.92 : kind === 'runner' ? 0.58 : 0.68,
+        isElite: false,
+        isBoss: false,
+        freezeTimer: 0,
+        hitFlash: 0,
+        attackTimer: 99,
+        bobOffset: Math.random() * Math.PI * 2,
+        baseW: kind === 'tank' ? 2.1 : kind === 'runner' ? 1.65 : 2.0,
+        baseH: kind === 'tank' ? 2.65 : kind === 'bomber' ? 2.3 : 1.9,
+      });
+    }
+  }
+
+  private getBossTexture(url: string): THREE.Texture {
+    let tex = this.bossTexCache.get(url);
+    if (!tex) {
+      tex = this.loadArtTexture(url);
+      this.bossTexCache.set(url, tex);
+    }
+    return tex;
+  }
+
+  private spawnBoss(): void {
+    this.spawnSpecialEnemy(0, -34, true, true);
+  }
+
+  private spawnSpecialEnemy(x: number, z: number, isElite: boolean, isBoss: boolean): void {
+    const group = new THREE.Group();
+    const baseTint = isBoss ? 0xffffff : 0xffe4e6;
+
+    const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.04;
+    shadow.scale.setScalar(isBoss ? 3.8 : 1.75);
+    group.add(shadow);
+
+    const spriteMat = new THREE.SpriteMaterial({
+      map: isBoss ? this.getBossTexture(this.levelCfg.bossSprite) : this.eliteTex,
+      color: baseTint,
+      transparent: true,
+      alphaTest: 0.2,
+    });
+    const sprite = new THREE.Sprite(spriteMat);
+    const baseW = isBoss ? 6.6 : 2.9;
+    const baseH = isBoss ? 6.8 : 2.9;
+    sprite.scale.set(baseW, baseH, 1);
+    sprite.position.y = baseH * 0.48;
+    group.add(sprite);
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(isBoss ? 2.1 : 0.95, isBoss ? 2.55 : 1.18, 28),
+      new THREE.MeshBasicMaterial({
+        color: isBoss ? '#fb7185' : '#f59e0b',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.08;
+    group.add(ring);
+
+    let hpSprite: THREE.Sprite | undefined;
+    const stageScale = this.levelCfg.hpMult;
+    const maxHp = Math.round(isBoss ? (this.stage === 1 ? 1450 : 2100 * stageScale) : 145 * stageScale);
+    if (isBoss) {
+      hpSprite = createLabelSprite(`${maxHp}`, '#fecdd3', 'rgba(136, 19, 55, 0.9)');
+      hpSprite.scale.set(4.2, 1.4, 1);
+      hpSprite.position.set(0, 7.2, 0);
+      group.add(hpSprite);
+    }
+
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+
+    this.enemies.push({
+      kind: isBoss ? 'boss' : 'witch',
+      x,
+      z,
+      speed: (isBoss ? 4.4 : 11.0) * this.levelCfg.speedMult,
+      hp: maxHp,
+      maxHp,
+      radius: isBoss ? 2.1 : 0.95,
+      isElite,
+      isBoss,
+      freezeTimer: 0,
+      hitFlash: 0,
+      attackTimer: isBoss ? 1.7 : 2.1,
+      bobOffset: Math.random() * Math.PI * 2,
+      baseW,
+      baseH,
+      mesh: group,
+      sprite,
+      spriteMat,
+      hpSprite,
+    });
+  }
+
+  private updateEnemies(dt: number): void {
+    const shieldMult = Math.max(0.35, 1 - this.mods.magnetShield * 0.35);
+    const hordeCounts: Record<'blade' | 'runner' | 'tank' | 'bomber', number> = {
+      blade: 0,
+      runner: 0,
+      tank: 0,
+      bomber: 0,
+    };
+    let shadowIdx = 0;
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const en = this.enemies[i];
+      const slow = en.freezeTimer > 0 ? 0.25 : 1.0;
+      if (en.freezeTimer > 0) en.freezeTimer -= dt;
+      if (en.hitFlash > 0) en.hitFlash -= dt;
+
+      const distZ = PLAYER_Z - en.z;
+      const isLunging = !en.isBoss && en.kind !== 'tank' && distZ > 0 && distZ < 10.5;
+      const lungeMult = isLunging ? 1.24 : 1.0;
+
+      // Unique movement per role: Runners weave fast in zigzags!
+      if (en.kind === 'runner') {
+        en.x = THREE.MathUtils.clamp(
+          en.x + Math.sin(this.animTime * 6.5 + en.bobOffset) * 5.2 * dt * slow,
+          -ROAD_HALF_WIDTH + 0.65,
+          ROAD_HALF_WIDTH - 0.65
+        );
+      } else {
+        const pull = en.isBoss ? 2.2 : isLunging ? 2.6 : 1.1;
+        const dx = this.playerX - en.x;
+        en.x += THREE.MathUtils.clamp(dx, -pull, pull) * dt * slow;
+      }
+      en.z += en.speed * lungeMult * dt * slow * (this.domainTimer > 0 ? 0.42 : 1);
+
+      // Unique Boss Attack Patterns & Witch Ranged Fireballs
+      if ((en.isElite || en.isBoss) && en.z > -38 && en.z < PLAYER_Z - 5 && en.freezeTimer <= 0) {
+        en.attackTimer -= dt;
+        if (en.attackTimer <= 0) {
+          if (en.isBoss) {
+            const pat = this.levelCfg.bossPattern;
+            en.attackTimer = pat === 'barrage' ? 1.9 : 2.3;
+            const spreadArr = pat === 'barrage' ? [-3.4, -1.7, 0, 1.7, 3.4] : pat === 'fan' ? [-2.5, 0, 2.5] : [-1.2, 1.2];
+            for (const spreadX of spreadArr) {
+              const tx = this.playerX + spreadX - en.x;
+              const tz = PLAYER_Z - en.z;
+              const len = Math.max(1, Math.hypot(tx, tz));
+              const orbSpd = pat === 'homing' ? 24 : 20;
+              this.spawnEnemyOrb(en.x, en.z + 1.5, (tx / len) * orbSpd, (tz / len) * orbSpd);
+            }
+            if (pat === 'charge') {
+              en.z = Math.min(PLAYER_Z - 6, en.z + 5.5);
+              this.spawnRing(en.x, 0.3, en.z, '#fb7185', 5.0);
+            } else if (pat === 'summon' && this.enemies.length < MAX_HORDE_MINIONS - 15) {
+              this.spawnHordeWave(en.z + 2, 8);
+            }
+          } else {
+            en.attackTimer = this.stage === 1 ? 2.6 : Math.max(1.5, 2.1 - this.stage * 0.06);
+            const tx = this.playerX - en.x;
+            const tz = PLAYER_Z - en.z;
+            const len = Math.max(1, Math.hypot(tx, tz));
+            this.spawnEnemyOrb(en.x, en.z + 1.0, (tx / len) * (18 + this.stage * 0.8), (tz / len) * (18 + this.stage * 0.8));
+          }
+        }
+      }
+
+      // Collision with squad (enemy damage scales hard with levelCfg.dmgMult on Stage 2-10!)
+      if (en.z >= PLAYER_Z - 1.1 && en.z <= PLAYER_Z + 1.5 && Math.abs(en.x - this.playerX) < (en.isBoss ? 3.2 : 2.3)) {
+        const rawLoss = (en.isBoss ? 4 : en.kind === 'bomber' || en.kind === 'tank' ? 2 : en.isElite ? 2 : 1) * this.levelCfg.dmgMult;
+        const loss = Math.max(1, Math.round(rawLoss * shieldMult));
+        this.screenShake = Math.max(this.screenShake, en.isBoss ? 0.75 : en.kind === 'bomber' ? 0.55 : 0.28);
+        this.takeSquadDamage(loss);
+        if (en.kind === 'bomber') {
+          this.spawnRing(en.x, 0.35, en.z, '#f97316', 5.5);
+          this.sound.playExplosion('void');
+        }
+        this.spawnSparks(en.x, 1.0, en.z, '#fb7185', en.isBoss ? 14 : 6);
+        if (en.isBoss) {
+          en.z -= 6.5;
+        } else {
+          if (en.spriteMat) en.spriteMat.dispose();
+          if (en.mesh) this.scene.remove(en.mesh);
+          this.enemies.splice(i, 1);
+          continue;
+        }
+      }
+
+      if (en.z > 20) {
+        if (en.spriteMat) en.spriteMat.dispose();
+        if (en.mesh) this.scene.remove(en.mesh);
+        this.enemies.splice(i, 1);
+        continue;
+      }
+
+      const hopPhase = this.animTime * (en.isBoss ? 6.0 : en.kind === 'runner' ? 17.0 : isLunging ? 15.0 : 10.5) * slow + en.bobOffset;
+      const hop = Math.abs(Math.sin(hopPhase));
+      const squash = Math.cos(hopPhase * 2) * 0.1;
+
+      if (en.mesh && en.sprite && en.spriteMat) {
+        en.mesh.position.set(en.x, 0, en.z);
+        en.sprite.position.y = en.baseH * 0.48 + hop * (en.isBoss ? 0.48 : 0.36);
+        if (en.hitFlash > 0) {
+          en.sprite.scale.set(en.baseW * 1.24, en.baseH * 0.78, 1);
+          en.spriteMat.color.setHex(0xffc2d4);
+        } else {
+          en.sprite.scale.set(en.baseW * (1 - squash), en.baseH * (1 + squash), 1);
+          en.spriteMat.color.setHex(en.freezeTimer > 0 ? 0x7dd3fc : en.isBoss ? 0xffffff : 0xffd1dc);
+        }
+        en.spriteMat.rotation = Math.sin(hopPhase * 0.5) * (en.isBoss ? 0.08 : 0.16);
+        if (en.isBoss && en.hpSprite) {
+          updateLabelSprite(en.hpSprite, `${Math.max(0, Math.ceil(en.hp))}`, '#fecdd3', 'rgba(136, 19, 55, 0.9)');
+        }
+      } else if (en.kind === 'blade' || en.kind === 'runner' || en.kind === 'tank' || en.kind === 'bomber') {
+        const inst = this.hordeInsts[en.kind];
+        const idx = hordeCounts[en.kind];
+        if (idx < MAX_HORDE_MINIONS) {
+          const sx = en.hitFlash > 0 ? 1.24 : 1 - squash;
+          const sy = en.hitFlash > 0 ? 0.78 : 1 + squash;
+          this.dummy.position.set(en.x, en.baseH * 0.45 + hop * (isLunging ? 0.42 : 0.28), en.z);
+          this.dummy.rotation.set(-0.34, 0, Math.sin(hopPhase * 0.5) * (en.kind === 'runner' ? 0.26 : 0.14));
+          this.dummy.scale.set(sx, sy, 1);
+          this.dummy.updateMatrix();
+          inst.setMatrixAt(idx, this.dummy.matrix);
+
+          this.tmpColor.setHex(
+            en.hitFlash > 0 ? 0xffffff : en.freezeTimer > 0 ? 0x7dd3fc : isLunging ? 0xffa8bd : 0xffffff
+          );
+          inst.setColorAt(idx, this.tmpColor);
+          hordeCounts[en.kind]++;
+        }
+
+        if (shadowIdx < MAX_HORDE_MINIONS) {
+          this.dummy.position.set(en.x, 0.04, en.z);
+          this.dummy.rotation.set(0, 0, 0);
+          const sh = (en.kind === 'tank' ? 1.35 : 1.0) - hop * 0.18;
+          this.dummy.scale.set(sh, sh, 1);
+          this.dummy.updateMatrix();
+          this.minionShadowInst.setMatrixAt(shadowIdx++, this.dummy.matrix);
+        }
+      }
+    }
+
+    for (const k of ['blade', 'runner', 'tank', 'bomber'] as const) {
+      this.hordeInsts[k].count = hordeCounts[k];
+      this.hordeInsts[k].instanceMatrix.needsUpdate = true;
+      if (this.hordeInsts[k].instanceColor) this.hordeInsts[k].instanceColor.needsUpdate = true;
+    }
+    this.minionShadowInst.count = shadowIdx;
+    this.minionShadowInst.instanceMatrix.needsUpdate = true;
+  }
+
+  private damageEnemy(en: EnemyEntity, idx: number, dmg: number, sparkColor: string): void {
+    en.hp -= dmg;
+    en.hitFlash = 0.09;
+    if (en.hp <= 0) {
+      this.sound.playHit(true);
+      this.kills++;
+      this.combo++;
+      this.comboTimer = 2.8;
+
+      if (this.mods.shadowClone > 0 && this.combo % 30 === 0) {
+        this.squadHp = Math.min(this.maxSquadHp, this.squadHp + 1);
+      }
+
+      // Tight IAA economy: small organic coin trickle per run -> huge motivation for ×5 Ad & Upgrade Ads!
+      const incomeMult = 1 + this.save.upgrades.income * 0.2 + this.mods.magnetShield * 0.2;
+      let coinBase = 0;
+      if (en.isBoss) coinBase = 15;
+      else if (en.isElite) coinBase = 3;
+      else if (en.kind === 'tank' || en.kind === 'bomber') coinBase = 1;
+      else if (this.kills % 6 === 0) coinBase = 1;
+      if (coinBase > 0) {
+        this.coinsRun += Math.max(1, Math.round(coinBase * incomeMult));
+      }
+
+      const mageBonus = this.save.selectedHero === 'mage' ? 1.3 : 1.0;
+      const chargeMult = (1 + this.save.upgrades.domain * 0.12 + this.mods.purpleAmp * 0.35) * mageBonus;
+      if (this.domainTimer <= 0) {
+        this.domainCharge = Math.min(100, this.domainCharge + (en.isElite ? 6.5 : en.kind === 'tank' ? 3.5 : 1.5) * chargeMult);
+      }
+
+      const deadX = en.x;
+      const deadZ = en.z;
+      const wasBomber = en.kind === 'bomber';
+      const wasBoss = en.isBoss;
+
+      this.spawnSparks(deadX, wasBoss ? 2.4 : 0.9, deadZ, wasBomber ? '#f97316' : sparkColor, wasBoss ? 32 : wasBomber ? 12 : 4);
+      if (en.spriteMat) en.spriteMat.dispose();
+      if (en.mesh) this.scene.remove(en.mesh);
+      this.enemies.splice(idx, 1);
+
+      // Bomber chain-explosion damages nearby enemies when killed from afar!
+      if (wasBomber) {
+        this.sound.playExplosion('void');
+        this.spawnRing(deadX, 0.3, deadZ, '#f97316', 5.2);
+        for (let j = this.enemies.length - 1; j >= 0; j--) {
+          const other = this.enemies[j];
+          if (Math.hypot(other.x - deadX, other.z - deadZ) < 4.5) {
+            this.damageEnemy(other, j, 55 * this.damageMult, '#fb923c');
+          }
+        }
+      }
+
+      if (wasBoss) {
+        this.bossAlive = false;
+        this.hitstopTimer = 0.15;
+        this.finishRun(true);
+      }
+    } else {
+      this.sound.playHit(false);
+    }
+  }
+
+  private spawnSparks(x: number, y: number, z: number, color: string, count: number): void {
+    if (this.particles.length > 160) return;
+    const mat = new THREE.MeshBasicMaterial({ color });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(this.particleGeo, mat);
+      m.position.set(x, y, z);
+      this.scene.add(m);
+      this.particles.push({
+        x,
+        y,
+        z,
+        vx: (Math.random() - 0.5) * 11,
+        vy: 2.8 + Math.random() * 7,
+        vz: (Math.random() - 0.5) * 11,
+        life: 0.42 + Math.random() * 0.24,
+        maxLife: 0.66,
+        mesh: m,
+      });
+    }
+  }
+
+  private spawnRing(x: number, y: number, z: number, color: string, maxScale: number): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y, z);
+    this.scene.add(mesh);
+    this.rings.push({ mesh, life: 0.42, maxLife: 0.42, maxScale });
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vy -= 14 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.mesh.position.set(p.x, Math.max(0.05, p.y), p.z);
+      p.mesh.rotation.x += dt * 7;
+      p.mesh.rotation.y += dt * 7;
+      p.mesh.scale.setScalar(Math.max(0.01, p.life / p.maxLife));
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.particles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateRings(dt: number): void {
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      const t = 1 - Math.max(0, r.life / r.maxLife);
+      r.mesh.scale.setScalar(0.5 + t * r.maxScale);
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.88;
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        (r.mesh.material as THREE.MeshBasicMaterial).dispose();
+        this.rings.splice(i, 1);
+      }
+    }
+  }
+
+  private updateSquadInstances(t: number): void {
+    const visible = Math.min(MAX_HEROES, Math.max(0, this.squadCount));
+    const heroScale = visible <= 2 ? 1.32 : 1.18;
+    const strafeTilt = THREE.MathUtils.clamp((this.prevPlayerX - this.playerX) * 2.0, -0.24, 0.24);
+    const recoil = this.castPulse * 0.09;
+    const dashOffsetZ = -this.dashLunge * 1.4;
+
+    const counts = [0, 0, 0];
+
+    for (const vm of this.katanaVortexMeshes) vm.visible = false;
+    let vortexIdx = 0;
+
+    for (let i = 0; i < visible; i++) {
+      const { ox, oz } = this.getSquadOffset(i, visible);
+      const stride = t * 13.0 + i * 1.1;
+      const hop = Math.abs(Math.sin(stride));
+      const waddle = Math.sin(stride) * 0.1;
+      const squash = Math.cos(stride * 2) * 0.065;
+
+      const wx = THREE.MathUtils.clamp(this.playerX + ox, -ROAD_HALF_WIDTH + 0.75, ROAD_HALF_WIDTH - 0.75);
+      const wz = PLAYER_Z + oz + dashOffsetZ;
+
+      const memberId = this.getMemberHeroId(i);
+      const isSpinningKatana = memberId === 'katana' && this.phase === 'playing' && this.katanaSpinActive > 0;
+
+      this.dummy.position.set(wx, 0.94 * heroScale + hop * 0.24, wz);
+      this.dummy.rotation.set(
+        -0.34,
+        isSpinningKatana ? this.katanaSpinAngle + i : 0,
+        isSpinningKatana ? 0 : strafeTilt + waddle
+      );
+      const cls = this.heroIdToInstIdx(memberId);
+      const leaderBoost = i === 0 ? 1.12 : 1.0;
+      this.dummy.scale.set(
+        heroScale * leaderBoost * (1 - squash + recoil),
+        heroScale * leaderBoost * (1 + squash + recoil),
+        1
+      );
+      this.dummy.updateMatrix();
+      this.allyInsts[cls].setMatrixAt(counts[cls]++, this.dummy.matrix);
+
+      // Show drawn 360° katana whirlwind blade ring around spinning Katana heroines!
+      if (isSpinningKatana && vortexIdx < this.katanaVortexMeshes.length) {
+        const vm = this.katanaVortexMeshes[vortexIdx++];
+        vm.visible = true;
+        vm.position.set(wx, 0.65, wz);
+        vm.rotation.y = this.katanaSpinAngle * 1.45 + i * 2;
+        vm.scale.setScalar(0.95 + this.weaponTier * 0.16);
+      }
+
+      const auraPulse = 1 + Math.sin(t * 5 + i) * 0.1;
+      this.dummy.position.set(wx, 0.08, wz);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(heroScale * auraPulse, heroScale * auraPulse, heroScale * auraPulse);
+      this.dummy.updateMatrix();
+      this.auraInst.setMatrixAt(i, this.dummy.matrix);
+    }
+
+    for (let c = 0; c < this.allyInsts.length; c++) {
+      this.allyInsts[c].count = counts[c];
+      this.allyInsts[c].instanceMatrix.needsUpdate = true;
+    }
+    this.auraInst.count = visible;
+    this.auraInst.instanceMatrix.needsUpdate = true;
+
+    this.squadBadge.position.set(this.playerX, 3.25, PLAYER_Z - 0.3 + dashOffsetZ);
+    updateLabelSprite(this.squadBadge, `${this.squadCount}/5  ♥${this.squadHp}`, '#ffffff', 'rgba(30, 58, 138, 0.88)');
+    this.rimLight.position.set(this.playerX, 4.2, PLAYER_Z - 1.2);
+  }
+
+  private getSquadOffset(idx: number, total: number): { ox: number; oz: number } {
+    const layouts: Record<number, Array<{ ox: number; oz: number }>> = {
+      1: [{ ox: 0, oz: 0 }],
+      2: [
+        { ox: -1.15, oz: 0 },
+        { ox: 1.15, oz: 0 },
+      ],
+      3: [
+        { ox: 0, oz: -0.55 },
+        { ox: -1.65, oz: 0.75 },
+        { ox: 1.65, oz: 0.75 },
+      ],
+      4: [
+        { ox: -1.05, oz: -0.55 },
+        { ox: 1.05, oz: -0.55 },
+        { ox: -2.25, oz: 1.0 },
+        { ox: 2.25, oz: 1.0 },
+      ],
+      5: [
+        { ox: 0, oz: -0.85 },
+        { ox: -1.7, oz: 0.35 },
+        { ox: 1.7, oz: 0.35 },
+        { ox: -3.1, oz: 1.55 },
+        { ox: 3.1, oz: 1.55 },
+      ],
+    };
+    const arr = layouts[Math.max(1, Math.min(MAX_HEROES, total))];
+    return arr[idx] ?? { ox: 0, oz: 0 };
+  }
+
+  private updateCamera(dt: number): void {
+    const targetX = this.playerX * 0.24;
+    const shakeX = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
+    const shakeY = this.screenShake > 0 ? (Math.random() - 0.5) * this.screenShake : 0;
+    if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 2.2);
+
+    this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetX, Math.min(1, dt * 6)) + shakeX;
+    this.camera.position.y = this.camBaseY + shakeY;
+    this.camera.position.z = this.camBaseZ;
+    this.camera.lookAt(this.playerX * 0.14, 1.0, -2.5);
+  }
+
+  private openCardSelection(): void {
+    this.phase = 'cards';
+    this.sound.setBgmDucked(true);
+    const pool = [...CARD_DEFS];
+    const picked: CardDef[] = [];
+    for (let i = 0; i < 3 && pool.length > 0; i++) {
+      const idx = Math.floor(Math.random() * pool.length);
+      picked.push(pool.splice(idx, 1)[0]);
+    }
+    this.cb.onShowCards(picked);
+    this.emitHud();
+  }
+
+  private finishRun(victory: boolean): void {
+    this.phase = victory ? 'victory' : 'defeat';
+    this.sound.setBgmDucked(true);
+    this.domainTimer = 0;
+    this.domainGroup.visible = false;
+    this.resetGardenLighting();
+    this.sound.playOutcome(victory);
+
+    const bonus = victory ? Math.round((15 + this.stage * 5) * (1 + this.save.upgrades.income * 0.2)) : 0;
+    const totalReward = Math.max(5, this.coinsRun + bonus);
+    this.cb.onEnd(victory, this.kills, totalReward, this.squadCount);
+    this.emitHud();
+  }
+
+  private emitHud(): void {
+    this.cb.onHudUpdate({
+      phase: this.phase,
+      stage: this.stage,
+      levelName: this.levelCfg.name[this.save.lang],
+      speedMult: this.levelCfg.speedMult,
+      progress: Math.min(1, this.elapsed / STAGE_DURATION),
+      coinsRun: this.coinsRun,
+      kills: this.kills,
+      combo: this.combo,
+      squadCount: this.squadCount,
+      weaponTier: this.weaponTier,
+      skillCooldowns: { ...this.skillCooldowns },
+      domainCharge: this.domainCharge,
+      domainActive: this.domainTimer > 0,
+      bossActive: this.bossAlive,
+      canRevive: !this.reviveUsed,
+    });
+  }
+}
