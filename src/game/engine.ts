@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Victory } from './victory';
 import { BossDuel } from './bossDuel';
 import { AttackEffects } from './attackEffects';
 import { FlightPath } from './attackTrails';
@@ -23,6 +24,10 @@ import {
 import {
   CARD_DEFS,
   HERO_DEFS,
+  heroUpgradeCost,
+  heroHaste,
+  heroHp,
+  requiredHeroLevel,
   I18N,
   type BarrelKind,
   type CardDef,
@@ -260,6 +265,7 @@ export class CursedRushEngine {
   private monsterSheet = '';
   private eliteTex: THREE.Texture;
   private duel: BossDuel;
+  private victory = new Victory();
   private bossTexCache = new Map<string, THREE.Texture>();
   private skyTexCache = new Map<string, THREE.Texture>();
   private propTexCache = new Map<string, THREE.Texture>();
@@ -314,7 +320,7 @@ export class CursedRushEngine {
 
   private squadRoot = new THREE.Group();
   private allyInsts: THREE.InstancedMesh[] = [];
-  private auraInst: THREE.InstancedMesh;
+  private auraInst: THREE.InstancedMesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   private squadBadge: THREE.Sprite;
 
   private hordeInsts: Record<'blade' | 'runner' | 'tank' | 'bomber', THREE.InstancedMesh>;
@@ -397,6 +403,8 @@ export class CursedRushEngine {
   private barrelSpawnTimer = 0;
   private kills = 0;
   private coinsRun = 0;
+  private mobCount = 0;
+  private runLevel = 1;
   private combo = 0;
   private comboTimer = 0;
   private domainCharge = 0;
@@ -461,7 +469,7 @@ export class CursedRushEngine {
     this.duel = new BossDuel([
       weapon, this.loadArtTexture('./art/shot_storm.webp'), this.loadArtTexture('./art/shot_counter.webp'), bomber,
     ], PLAYER_Z);
-    this.scene.add(this.duel);
+    this.scene.add(this.duel, this.victory);
     this.relicTex = this.loadArtTexture('./art/chibi_chest.png');
     this.skyTex = this.loadArtTexture('./art/sakura_sky.jpg');
 
@@ -1064,18 +1072,24 @@ export class CursedRushEngine {
 
   private resetToChampion(): void {
     const champ = this.save.selectedHero;
-    const level = this.save.heroLevels[champ] ?? 1;
+    const level = this.phase === 'menu' ? this.save.heroLevels[champ] : this.runLevel;
     const def = HERO_DEFS.find(hero => hero.id === champ) ?? HERO_DEFS[0];
     // Keep purchased levels under the original save key, now as permanent HP.
-    this.leaderHp = def.baseHp + Math.floor((level - 1) / 2) + this.save.upgrades.squad;
+    this.leaderHp = heroHp(def.baseHp, level) + this.save.upgrades.squad;
     this.squadCount = 1;
     this.squadHp = this.leaderHp;
   }
 
   startStage(stage?: number, withAdBoost = false): void {
+    const next = getLevelConfig(stage ?? this.save.stage);
+    const level = this.save.heroLevels[this.save.selectedHero];
+    const required = requiredHeroLevel(next.id);
+    if (!withAdBoost && level < required) return;
+    this.runLevel = Math.max(required, level);
+    this.mobCount = next.waves.reduce((sum, wave) => sum + wave.count, 0);
     this.sound.unlock();
     this.clearDynamicEntities();
-    this.stage = Math.max(1, Math.min(10, stage ?? this.save.stage));
+    this.stage = next.id;
     this.applyBiome(this.stage);
     this.sound.setBgmDucked(false);
     this.sound.playBgm(this.stage);
@@ -1088,7 +1102,7 @@ export class CursedRushEngine {
     const champ = this.save.selectedHero;
     this.invulnTimer = 0;
     this.weaponTier = withAdBoost ? 1 : 0;
-    this.fireRateMult = champ === 'ninja' ? 1.2 : 1.0;
+    this.fireRateMult = (champ === 'ninja' ? 1.2 : 1.0) * (1 + heroHaste(this.runLevel) / 100);
     this.damageMult = 1 + this.save.upgrades.damage * 0.15;
     this.cdMult = Math.max(0.4, (1 - (this.save.upgrades.cooldown ?? 0) * 0.05) * (champ === 'ninja' ? 0.85 : 1.0));
     this.orbitAngle = 0;
@@ -1123,7 +1137,8 @@ export class CursedRushEngine {
     };
 
     this.spawnGatePair(-13, true);
-    this.spawnHordeWave(-42, this.levelCfg.waves[0].count);
+    const opening = this.levelCfg.waves[0];
+    this.spawnHordeWave(-42, opening.count, opening.eliteSlots);
     this.nextWave = 1;
     this.updateSquadInstances(0);
     this.emitHud();
@@ -1456,6 +1471,8 @@ export class CursedRushEngine {
   }
 
   private clearDynamicEntities(): void {
+    this.victory.visible = false;
+    this.squadBadge.visible = true;
     this.duel.visible = false;
     this.duel.clearAttack();
     this.bossAlive = false;
@@ -1530,6 +1547,7 @@ export class CursedRushEngine {
     window.removeEventListener('pointercancel', this.onPointerUp);
     this.clearDynamicEntities();
     this.duel.dispose();
+    this.victory.dispose();
     this.enemyWeapon.dispose();
     for (const tile of this.monsterTiles) tile.dispose();
     for (const tex of this.bossTexCache.values()) tex.dispose();
@@ -1562,6 +1580,11 @@ export class CursedRushEngine {
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (this.phase === 'celebrating' && (e.code === 'Enter' || e.code === 'Space')) {
+      e.preventDefault();
+      if (!e.repeat && this.victory.time > 1.4) this.finishRun(true);
+      return;
+    }
     this.keys.add(e.code);
     if (this.phase === 'playing') {
       if (e.code === 'Digit1' || e.code === 'KeyQ') this.useSkill('dash');
@@ -1582,6 +1605,7 @@ export class CursedRushEngine {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    if (this.phase === 'celebrating' && this.victory.time > 1.4) this.finishRun(true);
     if (this.phase !== 'playing') return;
     this.sound.unlock();
     this.dragging = true;
@@ -1621,6 +1645,8 @@ export class CursedRushEngine {
 
     if (this.phase === 'playing') {
       this.stepSimulation(dt);
+    } else if (this.phase === 'celebrating') {
+      this.updateVictory(dt);
     } else {
       this.animateGarden(dt * 0.32);
       this.updateSquadInstances(this.animTime);
@@ -1718,8 +1744,8 @@ export class CursedRushEngine {
     if (!this.bossSpawned) {
       const { waves } = this.levelCfg;
       while (this.nextWave < waves.length && this.elapsed >= waves[this.nextWave].at) {
-        this.spawnHordeWave(-54, waves[this.nextWave].count);
-        this.nextWave++;
+        const wave = waves[this.nextWave++];
+        this.spawnHordeWave(-54, wave.count, wave.eliteSlots);
       }
 
       this.gateSpawnTimer -= dt;
@@ -1852,7 +1878,7 @@ export class CursedRushEngine {
     for (let i = 0; i < volley; i++) {
       const heroId = this.getMemberHeroId(i);
       const heroDef = HERO_DEFS.find((h) => h.id === heroId) ?? HERO_DEFS[0];
-      const heroLv = this.save.heroLevels[heroId] ?? 1;
+      const heroLv = heroId === this.save.selectedHero ? this.runLevel : this.save.heroLevels[heroId];
       const heroDmg = heroDef.baseAtk * (1 + (heroLv - 1) * 0.18) * this.damageMult * tierMult;
 
       const { ox, oz } = this.getSquadOffset(i, volley);
@@ -2461,13 +2487,12 @@ export class CursedRushEngine {
     this.barrels.splice(idx, 1);
   }
 
-  private spawnHordeWave(zBase: number, count: number): void {
+  private spawnHordeWave(zBase: number, count: number, eliteSlots: number): void {
     const progress = Math.min(1, this.elapsed / STAGE_DURATION);
     const { combatMult } = this.levelCfg;
     const baseHp = 11 + progress * 12;
     const cols = Math.min(11, Math.max(5, Math.ceil(Math.sqrt(count * 2.0))));
     const laneCenter = (Math.random() - 0.5) * 1.4;
-    const eliteSlots = this.stage === 1 ? (progress > 0.25 ? 1 : 0) : Math.min(4, 1 + Math.floor(this.stage / 3));
 
     for (let i = 0; i < count; i++) {
       const row = Math.floor(i / cols);
@@ -2479,7 +2504,7 @@ export class CursedRushEngine {
       );
       const z = zBase - row * 1.05 - Math.random() * 0.35;
 
-      if (i < eliteSlots && (progress > 0.14 || this.stage >= 2) && Math.random() < 0.65) {
+      if (i < eliteSlots && Math.random() < 0.65) {
         this.spawnSpecialEnemy(x, z, true, false);
         continue;
       }
@@ -2817,15 +2842,10 @@ export class CursedRushEngine {
         this.squadHp = Math.min(this.maxSquadHp, this.squadHp + 1);
       }
 
-      // Tight IAA economy: small organic coin trickle per run -> huge motivation for ×5 Ad & Upgrade Ads!
-      const incomeMult = 1 + this.save.upgrades.income * 0.2 + this.mods.magnetShield * 0.2;
-      let coinBase = 0;
-      if (en.isBoss) coinBase = 15;
-      else if (en.isElite) coinBase = 3;
-      else if (en.kind === 'tank' || en.kind === 'bomber') coinBase = 1;
-      else if (this.kills % 6 === 0) coinBase = 1;
-      if (coinBase > 0) {
-        this.coinsRun += Math.max(1, Math.round(coinBase * incomeMult));
+      // Pay for the share of the wave plan defeated, independent of horde growth.
+      if (!en.isBoss) {
+        const income = 1 + (this.save.upgrades.income + this.mods.magnetShield) * 0.2;
+        this.coinsRun = Math.round(heroUpgradeCost(this.stage) * 0.04 * income * this.kills / this.mobCount);
       }
 
       if (this.domainTimer <= 0 && this.domainCharge < 100) {
@@ -2842,8 +2862,19 @@ export class CursedRushEngine {
       const wasBomber = en.kind === 'bomber';
       const wasBoss = en.isBoss;
 
-      this.spawnDyingEnemy(en);
-      this.spawnSparks(deadX, wasBoss ? 2.4 : 0.9, deadZ, wasBomber ? '#f97316' : sparkColor, wasBoss ? 32 : wasBomber ? 12 : 4);
+      if (wasBoss) {
+        this.phase = 'celebrating';
+        this.bossAlive = false;
+        this.duel.visible = false;
+        this.dragging = false;
+        this.hitstopTimer = this.victory.reduced ? 0 : .1;
+        this.victory.start(this.getBossTexture(this.levelCfg.bossSprite), deadX,
+          en.sprite!.position.y, deadZ, en.baseW, this.camera);
+        this.emitHud();
+      } else {
+        this.spawnDyingEnemy(en);
+        this.spawnSparks(deadX, .9, deadZ, wasBomber ? '#f97316' : sparkColor, wasBomber ? 12 : 4);
+      }
       if (en.spriteMat) en.spriteMat.dispose();
       if (en.mesh) this.scene.remove(en.mesh);
       this.enemies.splice(idx, 1);
@@ -2860,25 +2891,45 @@ export class CursedRushEngine {
         });
       }
 
-      if (wasBoss) {
-        this.bossAlive = false;
-        this.duel.visible = false;
-        this.hitstopTimer = 0.15;
-        this.finishRun(true);
-      }
     } else {
       this.sound.playHit(false);
     }
   }
 
+  private updateVictory(dt: number): void {
+    const scene = this.victory;
+    const before = scene.time;
+    if (before === 0) {
+      // Clear lingering attacks only after the killing hit has left its update loop.
+      this.clearDynamicEntities();
+      scene.visible = true;
+      this.squadBadge.visible = false;
+      this.domainTimer = this.castPulse = this.dashLunge = this.strafeVel = 0;
+      this.domainGroup.visible = false;
+      this.resetGardenLighting();
+      this.sound.setBgmDucked(true);
+      this.sound.playExplosion('relic');
+      if (!scene.reduced) {
+        const { x, y, z } = scene.origin;
+        this.attackFx.burst('cut', x, y, z, 12, .54);
+        this.spawnRing(x, .2, z, '#ffca66', 9);
+      }
+    }
+    const done = scene.tick(dt);
+    if (before < 1.1 && scene.time >= 1.1) {
+      this.sound.playOutcome(true);
+      if (!scene.reduced) this.spawnRing(0, .2, PLAYER_Z, '#ffe38b', 5);
+    }
+    this.playerX *= Math.exp(-dt * 5 * scene.cheer);
+    this.attackFx.tick(dt);
+    this.updateRings(dt);
+    this.updateSquadInstances(this.animTime);
+    if (done) this.finishRun(true);
+  }
+
   private spawnDyingEnemy(en: EnemyEntity): void {
-    if (this.dyingEnemies.length >= 36) return;
-    const tex =
-      en.kind === 'boss'
-        ? this.getBossTexture(this.levelCfg.bossSprite)
-        : en.kind === 'witch'
-          ? this.eliteTex
-          : this.hordeTextures[en.kind];
+    if (en.kind === 'boss' || this.dyingEnemies.length >= 36) return;
+    const tex = en.kind === 'witch' ? this.eliteTex : this.hordeTextures[en.kind];
     const geo = new THREE.PlaneGeometry(en.baseW, en.baseH);
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
@@ -2896,12 +2947,12 @@ export class CursedRushEngine {
       mesh,
       mat,
       vx: sideDir * (3.2 + Math.random() * 4.5) + (Math.random() - 0.5) * 2.5,
-      vy: (en.isBoss ? 11.0 : 6.8) + Math.random() * 3.8,
+      vy: 6.8 + Math.random() * 3.8,
       vz: -(5.5 + Math.random() * 6.0),
       spinZ: (Math.random() > 0.5 ? 1 : -1) * (9.5 + Math.random() * 7.5),
       spinY: (Math.random() > 0.5 ? 1 : -1) * (6.0 + Math.random() * 6.0),
-      life: en.isBoss ? 0.85 : 0.52,
-      maxLife: en.isBoss ? 0.85 : 0.52,
+      life: 0.52,
+      maxLife: 0.52,
     });
   }
 
@@ -2998,9 +3049,10 @@ export class CursedRushEngine {
 
   private updateSquadInstances(t: number): void {
     // Advance 12-frame running sprite-sheet animation for each heroine class (faster as stage speed climbs!)
+    const cheering = this.phase === 'celebrating';
     const fps = this.phase === 'playing' ? 14 * this.levelCfg.speedMult : 7;
     for (let c = 0; c < this.allyTextures.length; c++) {
-      const frame = Math.floor(t * fps + c * 4) % this.allySheetFrames;
+      const frame = cheering && this.victory.time > 1.25 ? 0 : Math.floor(t * fps + c * 4) % this.allySheetFrames;
       const col = frame % this.allySheetCols;
       const row = Math.floor(frame / this.allySheetCols);
       this.allyTextures[c].offset.set(
@@ -3032,7 +3084,8 @@ export class CursedRushEngine {
       const squash = Math.cos(stride * 2) * 0.065;
       const idleLookY = this.phase === 'menu' ? Math.sin(t * 1.6 + i * 1.1) * 0.26 : Math.sin(stride * 0.5) * 0.12;
 
-      const wx = THREE.MathUtils.clamp(this.playerX + ox, -ROAD_HALF_WIDTH + 0.75, ROAD_HALF_WIDTH - 0.75);
+      const spread = cheering ? 1 - .19 * this.victory.cheer : 1;
+      const wx = THREE.MathUtils.clamp(this.playerX + ox * spread, -ROAD_HALF_WIDTH + 0.75, ROAD_HALF_WIDTH - 0.75);
       const wz = PLAYER_Z + oz + dashOffsetZ;
 
       const memberId = this.getMemberHeroId(i);
@@ -3045,6 +3098,18 @@ export class CursedRushEngine {
         heroScale * leaderBoost * (1 + squash + recoil),
         1
       );
+      if (cheering && !this.victory.reduced) {
+        // Stagger the two leaps and compress the landing before the second one.
+        const age = this.victory.time - 1.27 - i * .072;
+        const cycle = Math.max(0, age) % .72;
+        const air = THREE.MathUtils.clamp(cycle / .56, 0, 1);
+        const jump = age < 1.44 ? 4 * air * (1 - air) : 0;
+        const land = age < 1.44 && cycle > .56 ? Math.sin((cycle - .56) * Math.PI / .16) : 0;
+        this.dummy.position.y += jump * (i === 0 ? 1.9 : 1.4) - land * .18;
+        this.dummy.rotation.z += (i % 2 ? 1 : -1) * .26 * jump;
+        this.dummy.scale.y *= 1 + jump * .08 - land * .13;
+        this.dummy.scale.x *= 1 + land * .1;
+      }
       this.dummy.updateMatrix();
       this.allyInsts[cls].setMatrixAt(counts[cls]++, this.dummy.matrix);
 
@@ -3070,6 +3135,7 @@ export class CursedRushEngine {
       this.allyInsts[c].count = counts[c];
       this.allyInsts[c].instanceMatrix.needsUpdate = true;
     }
+    this.auraInst.material.color.setHex(cheering ? 0xffca49 : 0x38bdf8);
     this.auraInst.count = visible;
     this.auraInst.instanceMatrix.needsUpdate = true;
 
@@ -3115,9 +3181,11 @@ export class CursedRushEngine {
     if (this.screenShake > 0) this.screenShake = Math.max(0, this.screenShake - dt * 2.2);
 
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetX, Math.min(1, dt * 6)) + shakeX;
-    this.camera.position.y = this.camBaseY + shakeY;
-    this.camera.position.z = this.camBaseZ;
-    this.camera.lookAt(this.playerX * 0.14, 1.0, -2.5);
+    const cheer = this.victory.visible ? this.victory.cheer : 0;
+    const zoom = this.squadCount > 3 ? .65 : 1;
+    this.camera.position.y = this.camBaseY + shakeY - 4.6 * cheer * zoom;
+    this.camera.position.z = this.camBaseZ - 3 * cheer * zoom;
+    this.camera.lookAt(this.playerX * .14, 1 + cheer, -2.5 + 8.5 * cheer);
   }
 
   private openCardSelection(): void {
@@ -3134,15 +3202,17 @@ export class CursedRushEngine {
   }
 
   private finishRun(victory: boolean): void {
+    this.victory.visible = false;
     this.phase = victory ? 'victory' : 'defeat';
     this.sound.setBgmDucked(true);
     this.domainTimer = 0;
     this.domainGroup.visible = false;
     this.resetGardenLighting();
-    this.sound.playOutcome(victory);
+    if (!victory) this.sound.playOutcome(false);
 
-    const bonus = victory ? Math.round((15 + this.stage * 5) * (1 + this.save.upgrades.income * 0.2)) : 0;
-    const totalReward = Math.max(5, this.coinsRun + bonus);
+    // Four clears always fund the next required level, even with very few kills.
+    const bonus = victory ? Math.ceil(heroUpgradeCost(this.stage) / 4) : 0;
+    const totalReward = this.coinsRun + bonus;
     this.cb.onEnd(victory, this.kills, totalReward, this.squadCount);
     this.emitHud();
   }

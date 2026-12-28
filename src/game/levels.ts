@@ -15,7 +15,7 @@ export interface LevelConfig {
   speedMult: number;
   combatMult: number;
   bossHp: number;
-  waves: { at: number; count: number }[];
+  waves: { at: number; count: number; eliteSlots: number }[];
   skyTop: string;
   skyMid: string;
   skyBot: string;
@@ -47,7 +47,13 @@ function buildWaves(stage: number): LevelConfig['waves'] {
   const multiplier = 1.2 ** (stage - 1);
   let baseTotal = 14;
   let total = Math.round(baseTotal * multiplier);
-  const waves = [{ at: 0, count: total }];
+  const eliteLimit = Math.min(4, 1 + Math.floor(stage / 3));
+  function eliteSlotsAt(at: number): number {
+    if (stage === 1) return at > 15 ? 1 : 0;
+    // Preserve early-stage pressure. Give the fastest hordes a gradual ranged buildup.
+    return stage <= 5 ? eliteLimit : Math.min(eliteLimit, Math.floor(at / 7));
+  }
+  const waves = [{ at: 0, count: total, eliteSlots: eliteSlotsAt(0) }];
 
   // Use the original first-stage rhythm. Round the running total only, so
   // neither frame rate nor rounding each wave changes the final headcount.
@@ -57,10 +63,13 @@ function buildWaves(stage: number): LevelConfig['waves'] {
     const next = Math.round(baseTotal * multiplier);
     const count = next - total;
     const groups = Math.ceil(count / 88);
+    // Splitting a formation must not multiply its ranged elite slots.
+    const elites = eliteSlotsAt(at);
     for (let i = 1; i <= groups; i++) {
       waves.push({
         at: previous + (at - previous) * i / groups,
         count: Math.floor(count / groups) + (i <= count % groups ? 1 : 0),
+        eliteSlots: Math.floor(elites / groups) + (i <= elites % groups ? 1 : 0),
       });
     }
     total = next;

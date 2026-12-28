@@ -10,6 +10,9 @@ import {
   UPGRADE_DEFS,
   WEAPON_NAMES,
   heroUpgradeCost,
+  heroHaste,
+  heroHp,
+  requiredHeroLevel,
   upgradeCost,
   type CardDef,
   type HeroId,
@@ -42,6 +45,7 @@ let dmgTimer = 0;
 let currentOfferedCards: CardDef[] = [];
 let lastVictory = false;
 let lastRewardCoins = 0;
+let paidBeforeRevive = 0;
 let tripleClaimed = false;
 let canReviveNow = true;
 
@@ -144,13 +148,34 @@ function comboRank(c: number): string {
   return 'C';
 }
 
+function trainingState() {
+  const level = save.heroLevels[save.selectedHero];
+  const required = requiredHeroLevel(save.stage);
+  const short = Math.max(0, heroUpgradeCost(level) - save.coins);
+  const replay = Math.min(save.stage, level);
+  return { level, required, short, replay, needsTraining: level < required };
+}
+
+function refreshEntry(): void {
+  const t = I18N[save.lang];
+  const { required, level, needsTraining, short, replay } = trainingState();
+  const zh = save.lang === 'zh';
+  const cfg = getLevelConfig(save.stage);
+  $('lvl-sub').textContent = needsTraining
+    ? (zh ? `英雄 Lv.${level} · 需要 Lv.${required}` : `Hero Lv.${level} · Requires Lv.${required}`)
+    : `${cfg.subtitle[save.lang]} · ${t.speedLabel} ${cfg.speedMult.toFixed(2)}×`;
+  if (needsTraining && short) action('btn-play', 'again', zh ? `重玩第 ${replay} 关` : `Replay stage ${replay}`);
+  else action('btn-play', needsTraining ? 'up' : 'swords', needsTraining ? t.heroes : t.play);
+  rewardAction('btn-play-ad', needsTraining
+    ? (zh ? `本局 Lv.${required} + 满大招` : `Lv.${required} this run + Domain`) : t.playBoost);
+}
+
 function refreshLevelPicker(): void {
   if (save.stage > save.maxStage) save.stage = save.maxStage;
   if (save.stage < 1) save.stage = 1;
   const cfg = getLevelConfig(save.stage);
-  const t = I18N[save.lang];
   $('lvl-name').textContent = `${cfg.id}/10 · ${cfg.name[save.lang]}`;
-  $('lvl-sub').textContent = `${cfg.subtitle[save.lang]} · ${t.speedLabel} ${cfg.speedMult.toFixed(2)}×`;
+  refreshEntry();
   const prevBtn = $<HTMLButtonElement>('btn-lvl-prev');
   const nextBtn = $<HTMLButtonElement>('btn-lvl-next');
   prevBtn.disabled = save.stage <= 1;
@@ -180,8 +205,6 @@ function applyLang(lang: Lang): void {
   $('menu-kicker').textContent = t.kicker;
   $('menu-title-main').textContent = t.titleMain;
   $('menu-subtitle').textContent = t.subtitle;
-  action('btn-play', 'swords', t.play);
-  rewardAction('btn-play-ad', t.playBoost);
   action('btn-heroes', 'heroes', t.heroes);
   action('btn-dojo', 'up', t.dojo);
   $('controls-hint').textContent = t.controls;
@@ -225,6 +248,8 @@ function applyLang(lang: Lang): void {
 }
 
 function refreshChampionPreview(): void {
+  refreshEntry();
+  if (!overlayEnd.classList.contains('hidden')) refreshEndProgress();
   const hero = HERO_DEFS.find((h) => h.id === save.selectedHero) ?? HERO_DEFS[0];
   heroStage.setHero(hero);
   const lv = save.heroLevels[hero.id] ?? 1;
@@ -250,7 +275,8 @@ function renderHeroes(): void {
     const isMax = lv >= 20;
     const cost = heroUpgradeCost(lv);
     const atk = Math.round(h.baseAtk * (1 + (lv - 1) * 0.18));
-    const hp = h.baseHp + Math.floor((lv - 1) / 2);
+    const hp = heroHp(h.baseHp, lv) + save.upgrades.squad;
+    const haste = heroHaste(lv);
 
     const card = document.createElement('div');
     card.className = `hero-card${isSel ? ' selected' : ''}`;
@@ -262,7 +288,7 @@ function renderHeroes(): void {
         </div>
         <div class="hero-role">${h.role[save.lang]}</div>
         <div class="hero-ability">${h.ability[save.lang]}</div>
-        <div class="hero-stats">ATK ${atk} · HP ${hp}</div>
+        <div class="hero-stats">ATK ${atk} · HP ${hp}${haste ? ` · ${save.lang === 'zh' ? '攻速' : 'ASPD'} +${haste}%` : ''}</div>
       </div>
     `;
 
@@ -304,6 +330,8 @@ function renderHeroes(): void {
 }
 
 function refreshMenuMeta(): void {
+  refreshEntry();
+  if (!overlayEnd.classList.contains('hidden')) refreshEndProgress();
   $('meta-coins').textContent = `${save.coins}`;
   $('meta-best').textContent = `${save.bestKills}`;
   $('dojo-coins').textContent = `${save.coins}`;
@@ -331,11 +359,20 @@ function updateHud(snap: HudSnapshot): void {
   const t = I18N[save.lang];
   canReviveNow = snap.canRevive;
   const playing = snap.phase === 'playing';
-  hudTop.classList.toggle('hidden', snap.phase === 'menu');
-  hudBottom.classList.toggle('hidden', snap.phase === 'menu');
+  const hideHud = snap.phase === 'menu' || snap.phase === 'celebrating' || snap.phase === 'victory';
+  const ribbon = $('victory-ribbon');
+  ribbon.classList.toggle('hidden', snap.phase !== 'celebrating');
+  if (snap.phase === 'celebrating') {
+    bannerToast.classList.add('hidden');
+    ribbon.querySelector('strong')!.textContent = t.victoryKicker;
+    ribbon.querySelector('span')!.textContent = snap.levelName;
+  }
+  hudTop.classList.toggle('hidden', hideHud);
+  hudBottom.classList.toggle('hidden', hideHud);
   overlayMenu.classList.toggle('hidden', snap.phase !== 'menu');
   heroStage.setVisible(snap.phase === 'menu');
   overlayPause.classList.toggle('hidden', snap.phase !== 'paused');
+  if (snap.phase === 'paused') $('btn-restart').classList.toggle('hidden', trainingState().needsTraining);
   overlayCards.classList.toggle('hidden', snap.phase !== 'cards');
   overlayEnd.classList.toggle('hidden', snap.phase !== 'victory' && snap.phase !== 'defeat');
 
@@ -442,13 +479,34 @@ overlayCards.addEventListener('keydown', (event) => {
   controls[(index + step + controls.length) % controls.length].focus();
 });
 
+function refreshEndProgress(): void {
+  const t = I18N[save.lang];
+  const { required, level, short, replay, needsTraining } = trainingState();
+  const hint = $('end-progress');
+  hint.classList.toggle('hidden', !needsTraining);
+  if (!needsTraining) {
+    action('btn-end-next', lastVictory ? 'right' : 'again', lastVictory ? t.next : t.retry);
+    return;
+  }
+  const zh = save.lang === 'zh';
+  const target = zh ? `第 ${save.stage} 关需英雄 Lv.${required}` : `Stage ${save.stage} needs Lv.${required}`;
+  const detail = short
+    ? (zh ? `升到 Lv.${level + 1} 还差 ${short} 咒币` : `${short} more coins for Lv.${level + 1}`)
+    : (zh ? '可以升级了' : 'Upgrade ready');
+  hint.textContent = `${target} · ${detail}`;
+  if (short) action('btn-end-next', 'again', zh ? `重玩第 ${replay} 关` : `Replay stage ${replay}`);
+  else action('btn-end-next', 'up', t.heroes);
+}
+
 function handleRunEnd(victory: boolean, kills: number, rewardCoins: number, squadLeft: number): void {
   const t = I18N[save.lang];
   lastVictory = victory;
   lastRewardCoins = rewardCoins;
   tripleClaimed = false;
 
-  save.coins += rewardCoins;
+  // A revived run includes the kills already credited on the defeat screen.
+  save.coins += Math.max(0, rewardCoins - paidBeforeRevive);
+  paidBeforeRevive = 0;
   if (kills > save.bestKills) save.bestKills = kills;
   if (victory && save.stage < LEVELS.length) {
     const unlocked = Math.min(LEVELS.length, save.stage + 1);
@@ -465,11 +523,11 @@ function handleRunEnd(victory: boolean, kills: number, rewardCoins: number, squa
   $('end-kills').textContent = `${kills}`;
   $('end-coins').textContent = `${rewardCoins}`;
   $('end-squad').textContent = `${squadLeft}/5`;
-  action('btn-end-next', victory ? 'right' : 'again', victory ? t.next : t.retry);
+  refreshEndProgress();
 
   // Rewarded Ad CTA on End Screen: Revive on defeat (1st time), or ×5 Coins on victory / post-revive defeat!
   rewardAction('btn-end-ad', !victory && canReviveNow ? t.reviveAd : t.tripleAd);
-  $('btn-end-ad').classList.remove('hidden');
+  $('btn-end-ad').classList.toggle('hidden', !rewardCoins && (victory || !canReviveNow));
 }
 
 function renderDojo(): void {
@@ -536,16 +594,27 @@ $('btn-lvl-next').addEventListener('click', () => {
 $('btn-lang-zh').addEventListener('click', () => applyLang('zh'));
 $('btn-lang-en').addEventListener('click', () => applyLang('en'));
 
-$('btn-play').addEventListener('click', () => {
-  overlayMenu.classList.add('hidden');
+function startOrTrain(): void {
+  paidBeforeRevive = 0;
+  const { needsTraining, short, replay } = trainingState();
+  if (needsTraining) {
+    if (!short) {
+      openHeroes();
+      return;
+    }
+    save.stage = replay;
+    persistSave(save);
+  }
   engine.startStage(save.stage, false);
-});
+}
+
+$('btn-play').addEventListener('click', startOrTrain);
 
 // Ad Placement 1: Start Boost (level 2 weapon + 100% Domain)
 $('btn-play-ad').addEventListener('click', async () => {
   const ok = await ads.showRewarded('start_boost', save.lang);
   if (ok) {
-    overlayMenu.classList.add('hidden');
+    paidBeforeRevive = 0;
     engine.startStage(save.stage, true);
   }
 });
@@ -561,11 +630,12 @@ $('btn-play-ad').addEventListener('click', async () => {
   });
 });
 
-$('btn-heroes').addEventListener('click', () => {
+function openHeroes(): void {
   renderHeroes();
   overlayHeroes.classList.remove('hidden');
   $('heroes-list').scrollTop = 0;
-});
+}
+$('btn-heroes').addEventListener('click', openHeroes);
 
 $('btn-heroes-close').addEventListener('click', () => {
   overlayHeroes.classList.add('hidden');
@@ -638,6 +708,7 @@ $('btn-end-ad').addEventListener('click', async () => {
     const ok = await ads.showRewarded('revive', save.lang);
     if (ok) {
       overlayEnd.classList.add('hidden');
+      paidBeforeRevive = lastRewardCoins;
       engine.reviveFromAd();
     }
   } else if (!tripleClaimed) {
@@ -668,8 +739,12 @@ $('btn-pause').addEventListener('click', () => engine.pause());
 $('btn-mute').addEventListener('click', handleToggleMute);
 $('btn-menu-mute').addEventListener('click', handleToggleMute);
 $('btn-resume').addEventListener('click', () => engine.resume());
-$('btn-restart').addEventListener('click', () => engine.startStage(save.stage, false));
+$('btn-restart').addEventListener('click', () => {
+  if (trainingState().needsTraining) returnToMenu();
+  else startOrTrain();
+});
 function returnToMenu(): void {
+  paidBeforeRevive = 0;
   refreshMenuMeta();
   refreshLevelPicker();
   engine.quitToMenu();
@@ -677,9 +752,7 @@ function returnToMenu(): void {
 $('btn-quit').addEventListener('click', returnToMenu);
 $('btn-end-menu').addEventListener('click', returnToMenu);
 
-$('btn-end-next').addEventListener('click', () => {
-  engine.startStage(save.stage, false);
-});
+$('btn-end-next').addEventListener('click', startOrTrain);
 $('btn-end-dojo').addEventListener('click', () => {
   renderDojo();
   overlayDojo.classList.remove('hidden');

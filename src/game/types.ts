@@ -4,7 +4,7 @@ export type HeroId = 'katana' | 'mage' | 'ninja';
 
 export type SkillId = 'dash' | 'slash' | 'blackflash';
 
-export type GamePhase = 'menu' | 'playing' | 'cards' | 'paused' | 'victory' | 'defeat';
+export type GamePhase = 'menu' | 'playing' | 'cards' | 'paused' | 'celebrating' | 'victory' | 'defeat';
 
 export type GateKind = 'hero' | 'rate' | 'dmg' | 'weapon' | 'cd' | 'domain';
 
@@ -94,6 +94,19 @@ export const HERO_DEFS: HeroDef[] = [
   },
 ];
 
+export function requiredHeroLevel(stage: number): number {
+  return stage;
+}
+
+// Veteran leaders can withstand and intercept faster late-game waves.
+export function heroHp(base: number, level: number): number {
+  return base + Math.floor((level - 1) / 2) + Math.max(0, level - 5);
+}
+
+export function heroHaste(level: number): number {
+  return 12 * Math.max(0, Math.min(10, level) - 5);
+}
+
 export function heroUpgradeCost(level: number): number {
   return 120 + (level - 1) * 140;
 }
@@ -174,8 +187,8 @@ export const CARD_DEFS: CardDef[] = [
     tag: { zh: '结界', en: 'BARRIER' },
     title: { zh: '结界护符', en: 'Shrine Ward' },
     desc: {
-      zh: '受到伤害 -35%，咒币 +20%',
-      en: '-35% damage taken & +20% coin rewards',
+      zh: '受到伤害 -35%，击杀咒币 +20%',
+      en: '-35% damage taken & +20% mob coins',
     },
   },
 ];
@@ -215,7 +228,7 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
     maxLevel: 10,
     title: { zh: '招财符咒', en: 'Fortune Charm' },
     desc: (lvl, lang) =>
-      lang === 'zh' ? `咒币奖励 +${lvl * 20}%` : `Coin rewards +${lvl * 20}%`,
+      lang === 'zh' ? `击杀咒币 +${lvl * 20}%` : `Mob coins +${lvl * 20}%`,
   },
   {
     id: 'domain',
