@@ -15,7 +15,7 @@ export interface LevelConfig {
   speedMult: number;
   combatMult: number;
   bossHp: number;
-  hordeMult: number;
+  waves: { at: number; count: number }[];
   skyTop: string;
   skyMid: string;
   skyBot: string;
@@ -41,7 +41,35 @@ export interface LevelConfig {
   customSkyUrl?: string;
 }
 
-const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
+export const STAGE_DURATION = 60;
+
+function buildWaves(stage: number): LevelConfig['waves'] {
+  const multiplier = 1.2 ** (stage - 1);
+  let baseTotal = 14;
+  let total = Math.round(baseTotal * multiplier);
+  const waves = [{ at: 0, count: total }];
+
+  // Use the original first-stage rhythm. Round the running total only, so
+  // neither frame rate nor rounding each wave changes the final headcount.
+  let previous = 0;
+  for (let at = 1.6; at < STAGE_DURATION; at += 2.2 - 0.65 * at / STAGE_DURATION) {
+    baseTotal += Math.round(18 + 44 * at / STAGE_DURATION);
+    const next = Math.round(baseTotal * multiplier);
+    const count = next - total;
+    const groups = Math.ceil(count / 88);
+    for (let i = 1; i <= groups; i++) {
+      waves.push({
+        at: previous + (at - previous) * i / groups,
+        count: Math.floor(count / groups) + (i <= count % groups ? 1 : 0),
+      });
+    }
+    total = next;
+    previous = at;
+  }
+  return waves;
+}
+
+const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] = [
   {
     id: 1,
     name: { zh: '樱花神社', en: 'Sakura Shrine' },
@@ -51,7 +79,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_01.webp',
     bossPattern: 'fan',
     speedMult: 1.0,
-    hordeMult: 1.0,
     skyTop: '#87ceeb',
     skyMid: '#ffd6e8',
     skyBot: '#fff0d6',
@@ -85,7 +112,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_02.webp',
     bossPattern: 'charge',
     speedMult: 1.09,
-    hordeMult: 1.32,
     skyTop: '#5b3a78',
     skyMid: '#e87a64',
     skyBot: '#ffd27d',
@@ -119,7 +145,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_03.webp',
     bossPattern: 'summon',
     speedMult: 1.16,
-    hordeMult: 1.5,
     skyTop: '#164e4a',
     skyMid: '#2f8578',
     skyBot: '#a7f3d0',
@@ -153,7 +178,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_04.webp',
     bossPattern: 'homing',
     speedMult: 1.24,
-    hordeMult: 1.68,
     skyTop: '#0f172a',
     skyMid: '#1e3a8a',
     skyBot: '#38bdf8',
@@ -187,7 +211,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_05.webp',
     bossPattern: 'fan',
     speedMult: 1.32,
-    hordeMult: 1.85,
     skyTop: '#451a03',
     skyMid: '#b45309',
     skyBot: '#fdba74',
@@ -221,7 +244,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_06.webp',
     bossPattern: 'homing',
     speedMult: 1.4,
-    hordeMult: 2.0,
     skyTop: '#1e1b4b',
     skyMid: '#4f46e5',
     skyBot: '#c7d2fe',
@@ -255,7 +277,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_07.webp',
     bossPattern: 'charge',
     speedMult: 1.48,
-    hordeMult: 2.15,
     skyTop: '#090717',
     skyMid: '#3b0764',
     skyBot: '#7e22ce',
@@ -289,7 +310,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_08.webp',
     bossPattern: 'barrage',
     speedMult: 1.56,
-    hordeMult: 2.3,
     skyTop: '#1d4ed8',
     skyMid: '#60a5fa',
     skyBot: '#fef08a',
@@ -323,7 +343,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_09.webp',
     bossPattern: 'summon',
     speedMult: 1.64,
-    hordeMult: 2.45,
     skyTop: '#090314',
     skyMid: '#4c1d95',
     skyBot: '#c026d3',
@@ -357,7 +376,6 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
     hordeSprite: './art/horde_10.webp',
     bossPattern: 'barrage',
     speedMult: 1.72,
-    hordeMult: 2.65,
     skyTop: '#160408',
     skyMid: '#7f1d1d',
     skyBot: '#f97316',
@@ -387,6 +405,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp'>[] = [
 // Enemy stats compound independently of the road speed and wave density.
 export const LEVELS: LevelConfig[] = stageDefinitions.map(level => ({
   ...level,
+  waves: buildWaves(level.id),
   combatMult: 1.1 ** (level.id - 1),
   bossHp: 3333 + 500 * (level.id - 1),
 }));

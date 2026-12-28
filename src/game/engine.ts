@@ -4,7 +4,7 @@ import { AttackEffects } from './attackEffects';
 import { FlightPath } from './attackTrails';
 import { OrbitBlades } from './orbitBlades';
 import { SoundEngine } from './audio';
-import { getLevelConfig, type LevelConfig } from './levels';
+import { getLevelConfig, STAGE_DURATION, type LevelConfig } from './levels';
 import {
   createBiomeSkyTexture,
   createDomainCircleTexture,
@@ -215,9 +215,9 @@ const ROAD_HALF_WIDTH = 5.4;
 const PLAYER_Z = 8.5;
 const MAX_HEROES = 5;
 const ALLY_HP = 4;
-const MAX_HORDE_MINIONS = 420;
+// Allow overlapping late-stage waves, including enemies slowed by ice or Domain.
+const MAX_HORDE_MINIONS = 1536;
 const RUN_SCROLL_SPEED = 7.4;
-const STAGE_DURATION = 60;
 
 // A wave can award a short burst of charge. Sustained kills refill the meter
 // in about half a stage at base rate, regardless of late-game horde density.
@@ -392,7 +392,7 @@ export class CursedRushEngine {
   private cdMult = 1;
   private fireTimer = 0;
   private shotCounter = 0;
-  private spawnWaveTimer = 0;
+  private nextWave = 0;
   private gateSpawnTimer = 0;
   private barrelSpawnTimer = 0;
   private kills = 0;
@@ -1096,7 +1096,6 @@ export class CursedRushEngine {
     this.fireTimer = 0;
     this.shotCounter = 0;
     this.strikeDelay = 0;
-    this.spawnWaveTimer = 1.6 / this.levelCfg.speedMult;
     this.gateSpawnTimer = 4.2 / this.levelCfg.speedMult;
     this.barrelSpawnTimer = 7.0 / this.levelCfg.speedMult;
     this.kills = 0;
@@ -1123,9 +1122,9 @@ export class CursedRushEngine {
       magnetShield: 0,
     };
 
-    // Big dense opening horde right away (14 on Lv1, scaling huge on Lv2-10!)
     this.spawnGatePair(-13, true);
-    this.spawnHordeWave(-42, Math.round(14 * this.levelCfg.hordeMult));
+    this.spawnHordeWave(-42, this.levelCfg.waves[0].count);
+    this.nextWave = 1;
     this.updateSquadInstances(0);
     this.emitHud();
   }
@@ -1716,13 +1715,11 @@ export class CursedRushEngine {
       if (this.comboTimer <= 0) this.combo = 0;
     }
 
-    // Relentless MASSIVE horde waves scaled by level speed & horde multiplier!
     if (!this.bossSpawned) {
-      this.spawnWaveTimer -= dt;
-      if (this.spawnWaveTimer <= 0 && this.enemies.length < MAX_HORDE_MINIONS - 45) {
-        const hordeSize = Math.min(88, Math.round((18 + progress * 44) * this.levelCfg.hordeMult));
-        this.spawnHordeWave(-54, hordeSize);
-        this.spawnWaveTimer = Math.max(1.15, (2.2 - progress * 0.65) / this.levelCfg.speedMult);
+      const { waves } = this.levelCfg;
+      while (this.nextWave < waves.length && this.elapsed >= waves[this.nextWave].at) {
+        this.spawnHordeWave(-54, waves[this.nextWave].count);
+        this.nextWave++;
       }
 
       this.gateSpawnTimer -= dt;
