@@ -79,8 +79,15 @@ interface EnemyEntity {
   baseW: number;
   baseH: number;
   mesh?: THREE.Group;
-  sprite?: THREE.Sprite;
-  spriteMat?: THREE.SpriteMaterial;
+  sprite?: THREE.Object3D;
+  spriteMat?: THREE.SpriteMaterial | THREE.MeshBasicMaterial;
+  bossRing?: THREE.Mesh;
+  bossShadow?: THREE.Mesh;
+  bossUniforms?: {
+    uTime: { value: number };
+    uWindup: { value: number };
+    uHit: { value: number };
+  };
 }
 
 interface EnemyProjectile {
@@ -1886,13 +1893,15 @@ export class CursedRushEngine {
       if (heroId === 'katana') {
         const meleeRadius = this.meleeRadius;
         let contact: { x: number; z: number } | undefined;
+        let hitBossMelee = false;
 
         // The orbit is visual only. Deal one area hit per volley.
         this.forEachDamageTarget((en, ei) => {
           const dist = Math.hypot(en.x - bx, en.z - (PLAYER_Z + oz));
           if (dist < meleeRadius + en.radius) {
             contact ??= en;
-            if (!en.isBoss) en.z -= 0.25;
+            if (en.isBoss) hitBossMelee = true;
+            else en.z -= 0.25;
             this.damageEnemy(en, ei, heroDmg, '#38bdf8');
           }
         });
@@ -1912,6 +1921,36 @@ export class CursedRushEngine {
           if (!g.used && Math.abs(g.z - (PLAYER_Z + oz)) < meleeRadius + 0.6 && Math.abs(g.x - bx) < g.width * 0.6) {
             contact ??= g;
             this.hitGate(g, heroDmg);
+          }
+        }
+
+        // Launch a forward sword-wave slash when the boss is outside melee orbit
+        if (this.bossAlive && !hitBossMelee) {
+          const boss = this.enemies.find((e) => e.isBoss && e.hp > 0);
+          if (boss) {
+            const dx = boss.x - bx;
+            const dz = boss.z - bz;
+            const len = Math.max(0.001, Math.hypot(dx, dz));
+            const speed = 44;
+            this.bullets.push({
+              style: 'ninja',
+              spin: -Math.atan2(dx, -dz),
+              trail: new FlightPath(bx, bz),
+              x: bx,
+              y: 1.15,
+              z: bz,
+              vx: (dx / len) * speed,
+              vz: (dz / len) * speed,
+              damage: heroDmg * 0.95,
+              radius: 0.92,
+              tier: this.weaponTier,
+              bouncesLeft: 0,
+              pierceLeft: 0,
+              splashRadius: 0,
+              homing: true,
+              life: 1.8,
+            });
+            contact ??= { x: bx, z: bz - 0.6 };
           }
         }
 
@@ -2566,29 +2605,88 @@ export class CursedRushEngine {
     const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.04;
-    shadow.scale.setScalar(isBoss ? 3.8 : 1.75);
+    shadow.scale.setScalar(isBoss ? 4.4 : 1.75);
     group.add(shadow);
 
-    const spriteMat = new THREE.SpriteMaterial({
-      map: isBoss ? this.getBossTexture(this.levelCfg.bossSprite) : this.eliteTex,
-      color: baseTint,
-      toneMapped: false,
-      transparent: true,
-      alphaTest: 0.2,
-    });
-    const sprite = new THREE.Sprite(spriteMat);
     const baseW = isBoss ? 8.8 : 2.9;
     const baseH = isBoss ? 8.8 : 2.9;
-    sprite.scale.set(baseW, baseH, 1);
-    sprite.position.y = baseH * 0.48;
-    group.add(sprite);
+    let sprite: THREE.Object3D;
+    let spriteMat: THREE.SpriteMaterial | THREE.MeshBasicMaterial;
+    let bossUniforms: EnemyEntity['bossUniforms'];
+
+    if (isBoss) {
+      bossUniforms = {
+        uTime: { value: 0 },
+        uWindup: { value: 0 },
+        uHit: { value: 0 },
+      };
+      const geo = new THREE.PlaneGeometry(baseW, baseH, 8, 10);
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.getBossTexture(this.levelCfg.bossSprite),
+        color: baseTint,
+        toneMapped: false,
+        transparent: true,
+        alphaTest: 0.2,
+        side: THREE.DoubleSide,
+      });
+      mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uTime = bossUniforms!.uTime;
+        shader.uniforms.uWindup = bossUniforms!.uWindup;
+        shader.uniforms.uHit = bossUniforms!.uHit;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            '#include <common>\nuniform float uTime;\nuniform float uWindup;\nuniform float uHit;'
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            float uvh = clamp(uv.y, 0.0, 1.0);
+            float uvc = (uv.x - 0.5) * 2.0;
+            float edge = smoothstep(0.18, 0.95, abs(uvc));
+            // Heavy chest breathing and menacing shoulder sway
+            float breathWave = sin(uTime * 2.9) * (1.0 + uWindup * 0.85);
+            float torso = smoothstep(0.15, 0.72, uvh) * (1.0 - smoothstep(0.82, 1.0, uvh));
+            transformed.x *= 1.0 + breathWave * 0.042 * torso;
+            transformed.y += breathWave * 0.16 * smoothstep(0.2, 0.9, uvh);
+            // Flame / mane / cloak billowing outward from center
+            float flutter = sin(uTime * 6.2 + uvh * 4.5 + uvc * 2.2) * edge * smoothstep(0.22, 1.0, uvh);
+            transformed.x += flutter * (0.24 + uWindup * 0.22);
+            transformed.y += cos(uTime * 5.0 + uvc * 3.0) * edge * 0.11 * uvh;
+            // Grounded feet anchor with top lunge lean
+            transformed.z += sin(uTime * 2.4) * 0.14 * uvh + uWindup * 0.65 * uvh - uHit * 0.35 * uvh;
+            // Subtle stomp bob across lower limbs
+            transformed.x += sin(uTime * 2.9) * 0.11 * (1.0 - smoothstep(0.0, 0.35, uvh));`
+          );
+      };
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = baseH * 0.46;
+      mesh.rotation.x = -0.14;
+      group.add(mesh);
+      sprite = mesh;
+      spriteMat = mat;
+    } else {
+      const mat = new THREE.SpriteMaterial({
+        map: this.eliteTex,
+        color: baseTint,
+        toneMapped: false,
+        transparent: true,
+        alphaTest: 0.2,
+      });
+      const spr = new THREE.Sprite(mat);
+      spr.scale.set(baseW, baseH, 1);
+      spr.position.y = baseH * 0.48;
+      group.add(spr);
+      sprite = spr;
+      spriteMat = mat;
+    }
 
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(isBoss ? 2.1 : 0.95, isBoss ? 2.55 : 1.18, 28),
+      new THREE.RingGeometry(isBoss ? 2.15 : 0.95, isBoss ? 2.75 : 1.18, 28),
       new THREE.MeshBasicMaterial({
         color: isBoss ? '#fb7185' : '#f59e0b',
         transparent: true,
-        opacity: 0.85,
+        opacity: isBoss ? 0.72 : 0.85,
         side: THREE.DoubleSide,
       })
     );
@@ -2621,6 +2719,9 @@ export class CursedRushEngine {
       mesh: group,
       sprite,
       spriteMat,
+      bossRing: isBoss ? ring : undefined,
+      bossShadow: isBoss ? shadow : undefined,
+      bossUniforms,
     });
   }
 
@@ -2657,13 +2758,43 @@ export class CursedRushEngine {
       if (!this.bossAlive) return;
     }
     const recoil = Math.max(0, en.hitFlash / .09);
-    const breath = Math.sin(duel.elapsed * 3.3);
+    const breath = Math.sin(duel.elapsed * 3.1);
+    const stride = Math.sin(duel.elapsed * 2.1);
     const lift = Math.sin(duel.windup * Math.PI);
+    const isCharging = duel.kind === 'charge' && duel.flight > 0;
     en.mesh!.position.set(en.x, 0, en.z);
-    en.sprite!.position.y = en.baseH * .47 + .2 * breath + lift * .55;
-    en.sprite!.scale.setScalar(en.baseW * (1 + lift * .07 + .015 * breath - recoil * .014));
-    en.spriteMat!.rotation = .026 * Math.sin(duel.elapsed * 2.8) - .06 * duel.flight;
-    en.spriteMat!.color.setRGB(1 + recoil * .25, 1 - lift * .21, 1 - lift * .26);
+    en.sprite!.position.y = en.baseH * .46 + .22 * Math.abs(stride) + lift * .55 - recoil * .14;
+    if (en.bossUniforms) {
+      en.bossUniforms.uTime.value = duel.elapsed;
+      en.bossUniforms.uWindup.value = Math.max(lift, duel.flight);
+      en.bossUniforms.uHit.value = recoil;
+      const sx = 1 + lift * .08 + .028 * breath + recoil * .06;
+      const sy = 1 + lift * .05 - .022 * breath - recoil * .05;
+      en.sprite!.scale.set(sx, sy, 1);
+      en.sprite!.rotation.set(
+        -0.14 + (isCharging ? 0.24 : lift * 0.14) - recoil * 0.1,
+        stride * 0.08,
+        Math.sin(duel.elapsed * 2.4) * 0.045 - 0.09 * duel.flight
+      );
+    } else {
+      en.sprite!.scale.setScalar(en.baseW * (1 + lift * .07 + .015 * breath - recoil * .014));
+      if (en.spriteMat instanceof THREE.SpriteMaterial) {
+        en.spriteMat.rotation = .026 * Math.sin(duel.elapsed * 2.8) - .06 * duel.flight;
+      }
+    }
+    if (en.bossShadow) {
+      const sh = 4.2 + lift * 0.55 - Math.abs(stride) * 0.28;
+      en.bossShadow.scale.set(sh, sh, 1);
+    }
+    if (en.bossRing) {
+      const pulse = 1 + Math.sin(duel.elapsed * 5.2) * 0.07 + lift * 0.16;
+      en.bossRing.scale.setScalar(pulse);
+      en.bossRing.rotation.z = duel.elapsed * (0.9 + duel.phase * 0.35);
+      const rm = en.bossRing.material as THREE.MeshBasicMaterial;
+      rm.opacity = 0.55 + Math.sin(duel.elapsed * 5.2) * 0.18 + lift * 0.22;
+      rm.color.setHex(lift > 0.25 ? 0xff4d2e : 0xfb7185);
+    }
+    en.spriteMat!.color.setRGB(1 + recoil * .45, 1 - lift * .24 - recoil * .1, 1 - lift * .32 - recoil * .1);
   }
 
   private updateEnemies(dt: number): void {
@@ -2749,35 +2880,37 @@ export class CursedRushEngine {
         continue;
       }
 
-      const hopPhase = this.animTime * (en.kind === 'runner' ? 17.0 : isLunging ? 15.0 : 10.5) * slow + en.bobOffset;
+      const hopPhase = this.animTime * (en.kind === 'runner' ? 11.5 : isLunging ? 10.0 : 8.0) * slow + en.bobOffset;
       const hop = Math.abs(Math.sin(hopPhase));
-      const squash = Math.cos(hopPhase * 2) * 0.1;
+      const squash = Math.cos(hopPhase) * 0.045;
 
       if (en.mesh && en.sprite && en.spriteMat) {
         en.mesh.position.set(en.x, 0, en.z);
         const windup = en.attackTimer < 0.45 && en.freezeTimer <= 0 ? (0.45 - en.attackTimer) * 0.42 : 0;
-        en.sprite.position.y = en.baseH * 0.48 + hop * 0.36 + windup * 0.5;
+        en.sprite.position.y = en.baseH * 0.48 + hop * 0.22 + windup * 0.42;
         if (en.hitFlash > 0) {
-          en.sprite.scale.set(en.baseW * 1.24, en.baseH * 0.78, 1);
+          en.sprite.scale.set(en.baseW * 1.18, en.baseH * 0.84, 1);
           en.spriteMat.color.setHex(0xffc2d4);
         } else {
-          en.sprite.scale.set(en.baseW * (1 - squash + windup * 0.55), en.baseH * (1 + squash + windup * 0.55), 1);
+          en.sprite.scale.set(en.baseW * (1 - squash + windup * 0.45), en.baseH * (1 + squash + windup * 0.45), 1);
           en.spriteMat.color.setHex(en.freezeTimer > 0 ? 0x7dd3fc : 0xffffff);
         }
-        en.spriteMat.rotation = Math.sin(hopPhase * 0.5) * 0.12 - THREE.MathUtils.clamp(enMoveX * 0.04, -0.22, 0.22);
+        if (en.spriteMat instanceof THREE.SpriteMaterial) {
+          en.spriteMat.rotation = Math.sin(hopPhase) * 0.06 - THREE.MathUtils.clamp(enMoveX * 0.025, -0.1, 0.1);
+        }
       } else if (en.kind === 'blade' || en.kind === 'runner' || en.kind === 'tank' || en.kind === 'bomber') {
         const inst = this.hordeInsts[en.kind];
         const idx = hordeCounts[en.kind];
         if (idx < MAX_HORDE_MINIONS) {
-          const sx = en.hitFlash > 0 ? 1.24 : 1 - squash;
-          const sy = en.hitFlash > 0 ? 0.78 : 1 + squash;
-          const yawTurn = THREE.MathUtils.clamp(enMoveX * (en.kind === 'runner' ? 0.1 : 0.07), -0.55, 0.55);
-          const bankLean = -THREE.MathUtils.clamp(enMoveX * 0.045, -0.25, 0.25);
-          this.dummy.position.set(en.x, en.baseH * 0.45 + hop * (isLunging ? 0.42 : 0.28), en.z);
+          const sx = en.hitFlash > 0 ? 1.18 : 1 - squash;
+          const sy = en.hitFlash > 0 ? 0.84 : 1 + squash;
+          const yawTurn = THREE.MathUtils.clamp(enMoveX * 0.025, -0.12, 0.12);
+          const bankLean = -THREE.MathUtils.clamp(enMoveX * 0.02, -0.08, 0.08);
+          this.dummy.position.set(en.x, en.baseH * 0.47 + hop * (isLunging ? 0.24 : 0.17), en.z);
           this.dummy.rotation.set(
-            -0.34 + (isLunging ? 0.12 : 0),
+            -0.14 + (isLunging ? 0.14 : 0),
             yawTurn,
-            Math.sin(hopPhase * 0.5) * (en.kind === 'runner' ? 0.26 : 0.14) + bankLean
+            Math.sin(hopPhase) * (en.kind === 'runner' ? 0.08 : 0.045) + bankLean
           );
           this.dummy.scale.set(sx, sy, 1);
           this.dummy.updateMatrix();

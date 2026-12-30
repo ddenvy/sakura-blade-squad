@@ -39,7 +39,7 @@ export function loadSave(): SaveData {
     const selectedHero: HeroId =
       parsed.selectedHero === 'mage' || parsed.selectedHero === 'ninja' ? parsed.selectedHero : 'katana';
     return {
-      lang: parsed.lang === 'en' ? 'en' : 'zh',
+      lang: 'zh',
       coins: typeof parsed.coins === 'number' && Number.isFinite(parsed.coins) ? Math.max(0, Math.floor(parsed.coins)) : 0,
       stage,
       maxStage,

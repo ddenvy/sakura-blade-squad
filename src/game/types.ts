@@ -260,7 +260,7 @@ export const I18N: Record<Lang, Record<string, string>> = {
   zh: {
     kicker: '咒术割草 · 动作跑酷',
     titleMain: '樱刃少女团',
-    subtitle: 'SAKURA BLADE SQUAD',
+    subtitle: '樱华守护 · 动作跑酷',
     stageWord: '关卡',
     coins: '咒币',
     best: '最高击杀',

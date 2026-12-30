@@ -169,12 +169,12 @@ function refreshEntry(): void {
   const zh = save.lang === 'zh';
   const cfg = getLevelConfig(save.stage);
   $('lvl-sub').textContent = needsTraining
-    ? (zh ? `英雄 Lv.${level} · 需要 Lv.${required}` : `Hero Lv.${level} · Requires Lv.${required}`)
+    ? (zh ? `英雄 ${level}级 · 需要 ${required}级` : `Hero Lv.${level} · Requires Lv.${required}`)
     : `${cfg.subtitle[save.lang]} · ${t.speedLabel} ${cfg.speedMult.toFixed(2)}×`;
   if (needsTraining && short) action('btn-play', 'again', zh ? `重玩第 ${replay} 关` : `Replay stage ${replay}`);
   else action('btn-play', needsTraining ? 'up' : 'swords', needsTraining ? t.heroes : t.play);
   rewardAction('btn-play-ad', needsTraining
-    ? (zh ? `本局 Lv.${required} + 满大招` : `Lv.${required} this run + Domain`) : t.playBoost);
+    ? (zh ? `本局 ${required}级 + 满大招` : `Lv.${required} this run + Domain`) : t.playBoost);
 }
 
 function refreshLevelPicker(): void {
@@ -192,18 +192,14 @@ function refreshLevelPicker(): void {
   engine.applyBiome(save.stage);
 }
 
-function applyLang(lang: Lang): void {
+function applyLang(_lang: Lang): void {
+  const lang: Lang = 'zh';
   save.lang = lang;
-  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.lang = 'zh-CN';
   persistSave(save);
   engine.setSave(save);
 
   const t = I18N[lang];
-  for (const locale of ['zh', 'en']) {
-    const button = $(`btn-lang-${locale}`);
-    button.classList.toggle('active', lang === locale);
-    button.setAttribute('aria-pressed', String(lang === locale));
-  }
 
   $('btn-lvl-prev').setAttribute('aria-label', t.previous);
   $('btn-lvl-next').setAttribute('aria-label', t.following);
@@ -260,12 +256,12 @@ function refreshChampionPreview(): void {
   const hero = HERO_DEFS.find((h) => h.id === save.selectedHero) ?? HERO_DEFS[0];
   heroStage.setHero(hero);
   const lv = save.heroLevels[hero.id] ?? 1;
-  $('champ-name').textContent = `${hero.name[save.lang]} Lv.${lv}`;
+  $('champ-name').textContent = `${hero.name[save.lang]} ${lv}级`;
   $('champ-role').textContent = hero.role[save.lang];
   HERO_DEFS.forEach((h) => {
     $(`champ-${h.id}`).setAttribute('aria-pressed', String(h.id === save.selectedHero));
     $(`champ-${h.id}`).classList.toggle('active', h.id === save.selectedHero);
-    $(`champ-${h.id}-lv`).textContent = `Lv.${save.heroLevels[h.id] ?? 1}`;
+    $(`champ-${h.id}-lv`).textContent = `${save.heroLevels[h.id] ?? 1}级`;
   });
 }
 
@@ -291,11 +287,11 @@ function renderHeroes(): void {
       <img class="hero-avatar" src="${h.previewSprite}" alt="${h.id}" />
       <div class="hero-meta">
         <div class="hero-title-row">
-          <div class="hero-name">${h.name[save.lang]} <span class="level-tag">Lv.${lv}</span></div>
+          <div class="hero-name">${h.name[save.lang]} <span class="level-tag">${lv}级</span></div>
         </div>
         <div class="hero-role">${h.role[save.lang]}</div>
         <div class="hero-ability">${h.ability[save.lang]}</div>
-        <div class="hero-stats">ATK ${atk} · HP ${hp}${haste ? ` · ${save.lang === 'zh' ? '攻速' : 'ASPD'} +${haste}%` : ''}</div>
+        <div class="hero-stats">攻击 ${atk} · 生命 ${hp}${haste ? ` · 攻速 +${haste}%` : ''}</div>
       </div>
     `;
 
@@ -404,7 +400,7 @@ function updateHud(snap: HudSnapshot): void {
     bossHealth.setAttribute('aria-label', `${boss.name} HP`);
     bossHealth.setAttribute('aria-valuemax', String(boss.maxHp));
     bossHealth.setAttribute('aria-valuenow', String(boss.hp));
-    $('boss-hp-value').textContent = `HP  ${boss.hp} / ${boss.maxHp}`;
+    $('boss-hp-value').textContent = `生命  ${boss.hp} / ${boss.maxHp}`;
     $('boss-hp-percent').textContent = `${Math.max(1, Math.round(ratio * 100))}%`;
     cue.textContent = duelCues[save.lang][boss.cue];
     cue.classList.toggle('danger', boss.danger || boss.cue === 'hit');
@@ -503,9 +499,9 @@ function refreshEndProgress(): void {
     return;
   }
   const zh = save.lang === 'zh';
-  const target = zh ? `第 ${save.stage} 关需英雄 Lv.${required}` : `Stage ${save.stage} needs Lv.${required}`;
+  const target = zh ? `第 ${save.stage} 关需英雄 ${required}级` : `Stage ${save.stage} needs Lv.${required}`;
   const detail = short
-    ? (zh ? `升到 Lv.${level + 1} 还差 ${short} 咒币` : `${short} more coins for Lv.${level + 1}`)
+    ? (zh ? `升到 ${level + 1}级 还差 ${short} 咒币` : `${short} more coins for Lv.${level + 1}`)
     : (zh ? '可以升级了' : 'Upgrade ready');
   hint.textContent = `${target} · ${detail}`;
   if (short) action('btn-end-next', 'again', zh ? `重玩第 ${replay} 关` : `Replay stage ${replay}`);
@@ -564,7 +560,7 @@ function renderDojo(): void {
     row.innerHTML = `
       <span class="rogue-icon" aria-hidden="true"></span>
       <div class="dojo-info">
-        <div class="dojo-name">${def.title[save.lang]} <span class="level-tag">Lv.${lvl}</span></div>
+        <div class="dojo-name">${def.title[save.lang]} <span class="level-tag">${lvl}级</span></div>
         <div class="dojo-desc">${def.desc(lvl, save.lang)}</div>
       </div>
     `;
@@ -604,9 +600,6 @@ $('btn-lvl-next').addEventListener('click', () => {
   refreshMenuMeta();
   refreshLevelPicker();
 });
-
-$('btn-lang-zh').addEventListener('click', () => applyLang('zh'));
-$('btn-lang-en').addEventListener('click', () => applyLang('en'));
 
 function startOrTrain(): void {
   paidBeforeRevive = 0;
@@ -665,7 +658,7 @@ $('btn-heroes-ad').addEventListener('click', async () => {
     engine.setSave(save);
     refreshChampionPreview();
     renderHeroes();
-    showToast(`Lv.${curLv + 1}!`);
+    showToast(`${curLv + 1}级!`);
   }
 });
 
