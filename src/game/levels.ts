@@ -10,6 +10,7 @@ export interface LevelConfig {
   subtitle: Record<Lang, string>;
   bossName: Record<Lang, string>;
   bossSprite: string;
+  bossSheet?: string;
   hordeSprite: string;
   bossPattern: BossPattern;
   speedMult: number;
@@ -85,6 +86,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '春风初起', en: 'Spring Breeze' },
     bossName: { zh: '樱骸鬼王', en: 'Thorn Oni' },
     bossSprite: './art/lord_01.webp',
+    bossSheet: './art/lord_01_sheet.webp',
     hordeSprite: './art/horde_01.webp',
     bossPattern: 'fan',
     speedMult: 1.0,
@@ -118,6 +120,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '落日余晖', en: 'Golden Dusk' },
     bossName: { zh: '噬日狮王', en: 'Sun Devourer' },
     bossSprite: './art/lord_02.webp',
+    bossSheet: './art/lord_02_sheet.webp',
     hordeSprite: './art/horde_02.webp',
     bossPattern: 'charge',
     speedMult: 1.09,
@@ -151,6 +154,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '竹影婆娑', en: 'Emerald Grove' },
     bossName: { zh: '翠镰妖将', en: 'Jade Reaper' },
     bossSprite: './art/lord_03.webp',
+    bossSheet: './art/lord_03_sheet.webp',
     hordeSprite: './art/horde_03.webp',
     bossPattern: 'summon',
     speedMult: 1.16,
@@ -184,6 +188,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '月华流照', en: 'Midnight Magic' },
     bossName: { zh: '月渊蛟龙', en: 'Moon Wyrm' },
     bossSprite: './art/lord_04.webp',
+    bossSheet: './art/lord_04_sheet.webp',
     hordeSprite: './art/horde_04.webp',
     bossPattern: 'homing',
     speedMult: 1.24,
@@ -217,6 +222,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '枫火连天', en: 'Autumn Blaze' },
     bossName: { zh: '血羽天狗', en: 'Blood Tengu' },
     bossSprite: './art/lord_05.webp',
+    bossSheet: './art/lord_05_sheet.webp',
     hordeSprite: './art/horde_05.webp',
     bossPattern: 'fan',
     speedMult: 1.32,
@@ -250,6 +256,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '冰霜灵境', en: 'Frost Wind' },
     bossName: { zh: '九尾霜狐', en: 'Nine Tails' },
     bossSprite: './art/lord_06.webp',
+    bossSheet: './art/lord_06_sheet.webp',
     hordeSprite: './art/horde_06.webp',
     bossPattern: 'homing',
     speedMult: 1.4,
@@ -283,6 +290,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '涩谷事变', en: 'Cursed Metro' },
     bossName: { zh: '霓光虎煞', en: 'Neon Fang' },
     bossSprite: './art/lord_07.webp',
+    bossSheet: './art/lord_07_sheet.webp',
     hordeSprite: './art/horde_07.webp',
     bossPattern: 'charge',
     speedMult: 1.48,
@@ -316,6 +324,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '九天云阶', en: 'Cloud Palace' },
     bossName: { zh: '六臂天尊', en: 'Six Armed Sun' },
     bossSprite: './art/lord_08.webp',
+    bossSheet: './art/lord_08_sheet.webp',
     hordeSprite: './art/horde_08.webp',
     bossPattern: 'barrage',
     speedMult: 1.56,
@@ -349,6 +358,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '无量深渊', en: 'Astral Fracture' },
     bossName: { zh: '深渊魔眼', en: 'Void Maw' },
     bossSprite: './art/lord_09.webp',
+    bossSheet: './art/lord_09_sheet.webp',
     hordeSprite: './art/horde_09.webp',
     bossPattern: 'summon',
     speedMult: 1.64,
@@ -382,6 +392,7 @@ const stageDefinitions: Omit<LevelConfig, 'combatMult' | 'bossHp' | 'waves'>[] =
     subtitle: { zh: '终章 · 魔焰炼狱', en: 'Final · Demon Throne' },
     bossName: { zh: '炼狱龙皇', en: 'Hell Emperor' },
     bossSprite: './art/lord_10.webp',
+    bossSheet: './art/lord_10_sheet.webp',
     hordeSprite: './art/horde_10.webp',
     bossPattern: 'barrage',
     speedMult: 1.72,

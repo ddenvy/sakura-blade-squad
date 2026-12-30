@@ -83,6 +83,9 @@ interface EnemyEntity {
   spriteMat?: THREE.SpriteMaterial | THREE.MeshBasicMaterial;
   bossRing?: THREE.Mesh;
   bossShadow?: THREE.Mesh;
+  bossSheetTex?: THREE.Texture;
+  bossFrame?: number;
+  bossPoseTimer?: number;
   bossUniforms?: {
     uTime: { value: number };
     uWindup: { value: number };
@@ -906,6 +909,7 @@ export class CursedRushEngine {
     this.levelCfg = cfg;
     this.loadMonsters(cfg.hordeSprite);
     this.getBossTexture(cfg.bossSprite);
+    if (cfg.bossSheet) this.getBossSheetTexture(cfg.bossSheet);
 
     // Update sky backdrop: every single level 1..10 uses bespoke hand-painted anime art!
     if (this.dynamicSkyTex) {
@@ -2590,6 +2594,16 @@ export class CursedRushEngine {
     return tex;
   }
 
+  private getBossSheetTexture(url: string): THREE.Texture {
+    let tex = this.bossTexCache.get(url);
+    if (!tex) {
+      tex = this.loadSpriteSheetTexture(url, 2, 2);
+      tex.offset.set(0, 0.5);
+      this.bossTexCache.set(url, tex);
+    }
+    return tex;
+  }
+
   private spawnBoss(): void {
     // Clear the runner lane before the duel. No stray hits during the entrance.
     this.clearDynamicEntities();
@@ -2613,6 +2627,7 @@ export class CursedRushEngine {
     let sprite: THREE.Object3D;
     let spriteMat: THREE.SpriteMaterial | THREE.MeshBasicMaterial;
     let bossUniforms: EnemyEntity['bossUniforms'];
+    let bossSheetTex: THREE.Texture | undefined;
 
     if (isBoss) {
       bossUniforms = {
@@ -2620,9 +2635,13 @@ export class CursedRushEngine {
         uWindup: { value: 0 },
         uHit: { value: 0 },
       };
+      if (this.levelCfg.bossSheet) {
+        bossSheetTex = this.getBossSheetTexture(this.levelCfg.bossSheet);
+        bossSheetTex.offset.set(0, 0.5);
+      }
       const geo = new THREE.PlaneGeometry(baseW, baseH, 8, 10);
       const mat = new THREE.MeshBasicMaterial({
-        map: this.getBossTexture(this.levelCfg.bossSprite),
+        map: bossSheetTex ?? this.getBossTexture(this.levelCfg.bossSprite),
         color: baseTint,
         toneMapped: false,
         transparent: true,
@@ -2721,6 +2740,9 @@ export class CursedRushEngine {
       spriteMat,
       bossRing: isBoss ? ring : undefined,
       bossShadow: isBoss ? shadow : undefined,
+      bossSheetTex,
+      bossFrame: 0,
+      bossPoseTimer: 0,
       bossUniforms,
     });
   }
@@ -2762,14 +2784,41 @@ export class CursedRushEngine {
     const stride = Math.sin(duel.elapsed * 2.1);
     const lift = Math.sin(duel.windup * Math.PI);
     const isCharging = duel.kind === 'charge' && duel.flight > 0;
+
+    // 4-state boss sprite sheet: 0=Idle, 1=Windup, 2=Attack, 3=Enraged/Roar
+    if (en.bossSheetTex) {
+      const cue = duel.cue;
+      let frame = 0;
+      if (cue === 'phase' || (duel.elapsed > 0.9 && duel.elapsed < 1.85)) {
+        frame = 3;
+      } else if (duel.flight > 0.02) {
+        frame = 2;
+      } else if (duel.lanes.length > 0) {
+        frame = 1;
+      } else if (cue === 'hit' || cue === 'dodge' || cue === 'parry') {
+        frame = recoil > 0.35 ? 3 : 2;
+      } else if (duel.phase >= 2 && Math.sin(duel.elapsed * 1.35) > 0.42) {
+        frame = 3;
+      }
+      if (frame !== en.bossFrame) {
+        en.bossFrame = frame;
+        en.bossPoseTimer = 0.16;
+        const col = frame % 2;
+        const row = Math.floor(frame / 2);
+        en.bossSheetTex.offset.set(col * 0.5, (1 - row) * 0.5);
+      }
+    }
+    en.bossPoseTimer = Math.max(0, (en.bossPoseTimer ?? 0) - dt);
+    const posePop = en.bossPoseTimer > 0 ? Math.sin((en.bossPoseTimer / 0.16) * Math.PI) * 0.1 : 0;
+
     en.mesh!.position.set(en.x, 0, en.z);
     en.sprite!.position.y = en.baseH * .46 + .22 * Math.abs(stride) + lift * .55 - recoil * .14;
     if (en.bossUniforms) {
       en.bossUniforms.uTime.value = duel.elapsed;
       en.bossUniforms.uWindup.value = Math.max(lift, duel.flight);
       en.bossUniforms.uHit.value = recoil;
-      const sx = 1 + lift * .08 + .028 * breath + recoil * .06;
-      const sy = 1 + lift * .05 - .022 * breath - recoil * .05;
+      const sx = 1 + lift * .08 + .028 * breath + recoil * .06 + posePop;
+      const sy = 1 + lift * .05 - .022 * breath - recoil * .05 + posePop * 0.65;
       en.sprite!.scale.set(sx, sy, 1);
       en.sprite!.rotation.set(
         -0.14 + (isCharging ? 0.24 : lift * 0.14) - recoil * 0.1,
